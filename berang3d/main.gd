@@ -12,6 +12,11 @@ const Gear := preload("res://gear.gd")
 var gear: Node3D
 var fire_finger := -1
 var arrow_fingers := {}      # nomor jari -> arah tombol panah yang ditekan
+var hold_dir := 0
+var hold_time := 0.0         # makin lama tombol ditahan, makin tajam
+var stick_finger := -1       # setir geser: jari yang sedang menyetir
+var stick_from := Vector2.ZERO
+var stick_x := 0.0
 const SENS := [0.55, 0.75, 1.0, 1.3, 1.6]
 const CAM_DIST := [0.75, 0.87, 1.0, 1.2, 1.42]
 const CAM_FOLLOW := [1.1, 1.7, 2.5, 4.5, 9.0]
@@ -34,6 +39,7 @@ var sun_ref: DirectionalLight3D
 var flickers: Array = []
 var cam_x := 0.0
 var cam_h := 0.0
+var cam_turn := 0.0          # arah jalan yang sedang diikuti kamera
 var snow: CPUParticles3D
 var sounds := {}
 var t := 0.0
@@ -139,7 +145,7 @@ func _solo() -> void:
 func _start() -> void:
 	if mode == "":
 		layout = randi()
-	_new_race()
+	_new_race(false)
 	playing = true
 	ui.show_page("hud")
 
@@ -364,7 +370,7 @@ func _particles(c: Color, r: float, amount: int, life: float) -> CPUParticles3D:
 	return p
 
 
-func _new_race() -> void:
+func _new_race(preview := true) -> void:
 	if world:
 		world.queue_free()
 	var map: int = map_id if mode == "tamu" else data.map
@@ -382,7 +388,7 @@ func _new_race() -> void:
 		race.player.bubble = 0.5
 	world = Node3D.new()
 	add_child(world)
-	W.terrain(world)
+	W.terrain(world, 560.0 if preview else -1.0)
 	W.cliffs(world)
 	blades = Scenery.build(world, map)
 	for b in race.boosts:
@@ -463,6 +469,8 @@ func _new_race() -> void:
 		trail_points.append([])
 
 	arrow_fingers.clear()
+	stick_finger = -1
+	hold_dir = 0
 	paused = false
 	ended = false
 	counted = 0
@@ -519,13 +527,29 @@ func _fire() -> void:
 		race.use()
 
 
-## Arah tombol panah yang sedang ditekan diterapkan ke berang-berang sendiri.
-func _arrows() -> void:
-	var dir := 0
-	for v in arrow_fingers.values():
-		dir += v
-	var push: float = clampi(dir, -1, 1) * 10.0 * SENS[data.sens - 1]
-	if race.player.push == push:
+## Hitung laju belok dari tombol panah atau setir geser, lalu terapkan ke berang-berang sendiri.
+## Tombol: ketuk = sedikit, ditahan = makin tajam. Setir: makin jauh digeser makin tajam.
+func _steer_update(dt: float) -> void:
+	var push := 0.0
+	if data.ctrl == 1:
+		var dir := 0
+		for v in arrow_fingers.values():
+			dir += v
+		dir = clampi(dir, -1, 1)
+		if dir != hold_dir:
+			hold_dir = dir
+			hold_time = 0.0
+		if dir != 0:
+			if race.phase == Race.Phase.RIDE:
+				hold_time += dt
+			push = dir * lerpf(3.5, 12.0, clampf(hold_time / 0.5, 0.0, 1.0)) * SENS[data.sens_btn - 1]
+	elif stick_finger >= 0:
+		var off: float = (stick_x - stick_from.x) / get_viewport().get_visible_rect().size.x
+		var amount := clampf((absf(off) - 0.012) / 0.2, 0.0, 1.0)
+		push = signf(off) * pow(amount, 1.3) * 12.0 * SENS[data.sens - 1]
+	ui.set_stick(data.ctrl == 0 and stick_finger >= 0, stick_from, stick_x)
+	push = snappedf(push, 0.5)
+	if push == race.player.push:
 		return
 	race.player.push = push
 	if push == 0.0:
@@ -533,26 +557,29 @@ func _arrows() -> void:
 	if mode == "tamu":
 		net.send_input("tombol", push)
 
-
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
 		if e.pressed and playing and not paused and ui.current == "hud" and ui.arrow_hit(e.position) != 0:
 			arrow_fingers[e.index] = ui.arrow_hit(e.position)
-			_arrows()
 			get_viewport().set_input_as_handled()
 			return
+		if not e.pressed and e.index == stick_finger:
+			stick_finger = -1
 		if not e.pressed and arrow_fingers.has(e.index):
 			arrow_fingers.erase(e.index)
-			_arrows()
 			get_viewport().set_input_as_handled()
 			return
 	elif e is InputEventScreenDrag and arrow_fingers.has(e.index):
 		var dir: int = ui.arrow_hit(e.position)
 		if dir != 0:
 			arrow_fingers[e.index] = dir
-			_arrows()
 		get_viewport().set_input_as_handled()
 		return
+	elif e is InputEventScreenDrag and e.index == stick_finger:
+		stick_x = e.position.x
+		# titik tengah ikut bergeser kalau jari lewat batas, supaya balik arah tetap cepat
+		var limit := get_viewport().get_visible_rect().size.x * 0.212
+		stick_from.x = clampf(stick_from.x, stick_x - limit, stick_x + limit)
 	if e is InputEventScreenTouch:
 		if e.pressed and playing and not paused and ui.current == "hud" and ui.weapon_hit(e.position):
 			fire_finger = e.index
@@ -568,31 +595,22 @@ func _input(e: InputEvent) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if not playing or paused or ui.current != "hud":
 		return
-	var guest := mode == "tamu"
-	if e is InputEventScreenTouch:
-		if e.pressed:
-			if race.flip():
-				_sfx("jump")
-				if guest:
-					net.send_input("salto", 0.0)
-		elif race.phase == Race.Phase.RIDE and data.ctrl == 0:
-			# jari diangkat: langsung lurus, tidak meneruskan belokan
-			race.player.target = race.player.x
-			if guest:
-				net.send_input("setir", race.player.target)
-	elif e is InputEventScreenDrag:
-		var size := get_viewport().get_visible_rect().size
-		if race.phase == Race.Phase.RIDE and data.ctrl == 0:
-			race.steer(e.relative.x * 22.0 * SENS[data.sens - 1] / size.x)
-			if guest:
-				net.send_input("setir", race.player.target)
-
+	if e is InputEventScreenTouch and e.pressed:
+		if race.flip():
+			_sfx("jump")
+			if mode == "tamu":
+				net.send_input("salto", 0.0)
+		if data.ctrl == 0:
+			stick_finger = e.index
+			stick_from = e.position
+			stick_x = e.position.x
 
 func _process(delta: float) -> void:
 	if paused or (mode == "" and ui.current in ["pause", "result"]):
 		return
 	var dt := minf(delta, 0.05)
 	if playing:
+		_steer_update(dt)
 		if mode == "tamu":
 			race.predict(dt)
 		else:
@@ -669,18 +687,11 @@ func _react_one(who: int, e: String) -> void:
 			_sfx("win")
 
 
-func _gap_ahead(d: float) -> bool:
-	for g in Race.GAPS:
-		if d > g - 110.0 and d < g:
-			return true
-	return false
-
-
 func _texts() -> void:
 	var hint := ""
 	var me: RefCounted = race.player
 	if race.phase == Race.Phase.AIM:
-		hint = "Bersiap!\n" + ("Tahan tombol panah untuk belok" if data.ctrl == 1 else "Geser kiri-kanan untuk belok")
+		hint = "Bersiap!\n" + ("Tahan tombol panah untuk belok" if data.ctrl == 1 else "Tempel jari, geser untuk belok")
 	elif race.phase == Race.Phase.RIDE:
 		if mode != "" and me.finish > 0.0:
 			hint = "Kamu sudah finis!\nTunggu temanmu..."
@@ -688,10 +699,8 @@ func _texts() -> void:
 			hint = "Nyawamu habis.\nTunggu temanmu..."
 		elif me.air:
 			hint = "Ketuk! Salto!"
-		elif me.boost <= 0.0 and _gap_ahead(me.d):
-			hint = "JURANG di depan!\nNaik tanjakan lewat panah kuning!"
 		elif me.d < 120.0:
-			hint = ("Tekan panah kiri-kanan,\n" if data.ctrl == 1 else "Geser kiri-kanan,\n") + "kejar panah kuning!"
+			hint = ("Tekan panah kiri-kanan,\n" if data.ctrl == 1 else "Geser jauh = belok tajam,\n") + "kejar panah kuning!"
 	var number := 0
 	if playing and race.phase == Race.Phase.AIM:
 		number = clampi(ceili(race.count), 1, 3)
@@ -807,13 +816,17 @@ func _sync(dt: float) -> void:
 	cam_x = clampf(cam_x, px - 3.2, px + 3.2)    # jangan sampai keluar layar
 	cam_h = lerpf(cam_h, p.h, 1.0 - exp(-4.0 * dt))
 	var far: float = CAM_DIST[data.cam_dist - 1]
-	cam.position = Vector3(cam_x, base + 6.8 * far + cam_h * 0.7 + lift * 4.0, -p.d + 11.6 * far + fast * 0.6)
-	cam.look_at(Vector3(cam_x, base + 0.9 + cam_h * 0.6 - lift * 4.0, -p.d - 9.0))
+	var turn: float = (Race.bend(p.d + 10.0) - Race.bend(p.d - 4.0)) / 14.0
+	cam_turn = lerpf(cam_turn, turn, 1.0 - exp(-CAM_FOLLOW[data.cam_follow - 1] * 1.4 * dt))
+	var back: float = 11.6 * far + fast * 0.6
+	cam.position = Vector3(cam_x - cam_turn * back, base + 6.8 * far + cam_h * 0.7 + lift * 4.0, -p.d + back)
+	cam.look_at(Vector3(cam_x + cam_turn * 9.0, base + 0.9 + cam_h * 0.6 - lift * 4.0, -p.d - 9.0))
 	cam.fov = lerpf(cam.fov, 63.0 + fast * 6.0, minf(1.0, dt * 4.0))
 	snow.position = cam.position + Vector3(0, 6, -16)
 	if not playing:
 		cam_x = p.x + Race.bend(p.d)
 		cam_h = 0.0
+		cam_turn = 0.0
 		var seat := W.at(0.0, 0.0)
 		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 3.1, 7.4)
 		cam.look_at(seat + Vector3(0, 0.5, 0))

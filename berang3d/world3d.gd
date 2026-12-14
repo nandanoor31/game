@@ -95,29 +95,80 @@ static func _finish(parent: Node3D, st: SurfaceTool) -> void:
 	parent.add_child(n)
 
 
-static func terrain(parent: Node3D) -> void:
+## Tanah dibuat dari kisi titik yang dihitung sekali saja, supaya ganti peta tidak macet.
+## sampai < 0 berarti seluruh lintasan; layar menu cukup bagian depannya.
+static func terrain(parent: Node3D, sampai := -1.0) -> void:
 	var th: Dictionary = Maps.LIST[Race.map_no]
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.85
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ujung := Race.LENGTH + 140.0 if sampai < 0.0 else sampai
+	const KOLOM := 41          # titik dari x = -60 sampai 60, tiap 3 m
+	const BARIS := 51          # tiap 2 m sepanjang 100 m
 	var d0 := -40.0
-	while d0 < Race.LENGTH + 140.0:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st.set_smooth_group(0)
-		var d := d0
-		while d < d0 + 100.0:
-			if not Race.in_gap(d + 1.0):
-				var x := -60.0
-				while x < 60.0:
-					var shade := 0.5 + 0.5 * sin(x * 0.23 + d * 0.11) * sin(d * 0.037 - x * 0.09)
-					var col: Color = th["ground_a"].lerp(th["ground_b"], shade)
-					if absf(x + 1.5) < 13.0:
-						col = col.lerp(th["lane"], 0.55 if int(floor(d / 6.0)) % 2 == 0 else 0.38) if Race.map_no > 0 else col.lerp(th["lane"], 0.3 if int(floor(d / 6.0)) % 2 == 0 else 0.18)
-					# urutan titik menghadap ke atas
-					_quad(st, at(d, x), at(d + 2.0, x), at(d + 2.0, x + 3.0), at(d, x + 3.0), col)
-					x += 3.0
-			d += 2.0
-		_finish(parent, st)
+	while d0 < ujung:
+		var titik := PackedVector3Array()
+		titik.resize(KOLOM * BARIS)
+		for b in BARIS:
+			var d := d0 + b * 2.0
+			var geser := Race.bend(d)
+			for k in KOLOM:
+				var x := -60.0 + k * 3.0
+				titik[b * KOLOM + k] = Vector3(x + geser, surf(d, x), -d)
+		var arah := PackedVector3Array()
+		arah.resize(KOLOM * BARIS)
+		for b in BARIS:
+			for k in KOLOM:
+				var kiri := titik[b * KOLOM + maxi(k - 1, 0)]
+				var kanan := titik[b * KOLOM + mini(k + 1, KOLOM - 1)]
+				var dekat := titik[maxi(b - 1, 0) * KOLOM + k]
+				var jauh := titik[mini(b + 1, BARIS - 1) * KOLOM + k]
+				arah[b * KOLOM + k] = (kanan - kiri).cross(jauh - dekat).normalized()
+		var v := PackedVector3Array()
+		var n := PackedVector3Array()
+		var c := PackedColorArray()
+		var isi := (BARIS - 1) * (KOLOM - 1) * 6
+		v.resize(isi)
+		n.resize(isi)
+		c.resize(isi)
+		var at_ := 0
+		for b in BARIS - 1:
+			var d := d0 + b * 2.0
+			if Race.in_gap(d + 1.0):
+				continue
+			var belang := int(floor(d / 6.0)) % 2 == 0
+			var jalur := (0.55 if belang else 0.38) if Race.map_no > 0 else (0.3 if belang else 0.18)
+			for k in KOLOM - 1:
+				var x := -60.0 + k * 3.0
+				var shade := 0.5 + 0.5 * sin(x * 0.23 + d * 0.11) * sin(d * 0.037 - x * 0.09)
+				var col: Color = th["ground_a"].lerp(th["ground_b"], shade)
+				if absf(x + 1.5) < 13.0:
+					col = col.lerp(th["lane"], jalur)
+				var i := b * KOLOM + k
+				for j in [i, i + KOLOM, i + KOLOM + 1, i, i + KOLOM + 1, i + 1]:
+					v[at_] = titik[j]
+					n[at_] = arah[j]
+					c[at_] = col
+					at_ += 1
 		d0 += 100.0
-
+		if at_ == 0:
+			continue
+		v.resize(at_)
+		n.resize(at_)
+		c.resize(at_)
+		var data := []
+		data.resize(Mesh.ARRAY_MAX)
+		data[Mesh.ARRAY_VERTEX] = v
+		data[Mesh.ARRAY_NORMAL] = n
+		data[Mesh.ARRAY_COLOR] = c
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+		var node := MeshInstance3D.new()
+		node.mesh = mesh
+		node.material_override = m
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(node)
 
 static func cliffs(parent: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()

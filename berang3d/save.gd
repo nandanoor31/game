@@ -18,7 +18,8 @@ var music := true
 var vibrate := true
 var map := 0
 var ctrl := 0          # 0 = geser jari, 1 = tombol panah
-var sens := 3          # 1..5
+var sens := 3          # 1..5, untuk setir geser
+var sens_btn := 3      # 1..5, untuk tombol panah
 var cam_dist := 3      # 1..5
 var cam_follow := 3    # 1..5
 var bots := 3          # lawan komputer saat main sendiri
@@ -40,6 +41,7 @@ func load_file() -> void:
 	map = clampi(int(d.get("map", 0)), 0, 4)
 	ctrl = clampi(int(d.get("ctrl", 0)), 0, 1)
 	sens = clampi(int(d.get("sens", 3)), 1, 5)
+	sens_btn = clampi(int(d.get("sens_btn", 3)), 1, 5)
 	cam_dist = clampi(int(d.get("cam_dist", 3)), 1, 5)
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
@@ -50,7 +52,7 @@ func write_file() -> void:
 	if f:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
-				"ctrl": ctrl, "sens": sens, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots}))
+				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots}))
 
 
 func buy(id: String) -> bool:

@@ -18,7 +18,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 3
+const BUILD := 4
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -63,6 +63,8 @@ var join_note: Label
 var weapon: Button
 var arrows: Array = []       # [kiri, kanan]
 var arrow_gap: Control
+var stick_ring: Panel
+var stick_knob: Panel
 var settings_from := "menu"
 var steppers: Array = []
 var weapon_icon: Control
@@ -403,24 +405,30 @@ func _settings() -> void:
 			paint.call()
 			settings_changed.emit())
 	var mode := _button(card, "", ORANGE, 32, 88)
-	var paint_mode := func(): mode.text = "Kontrol: %s" % ("Tombol panah" if save.ctrl == 1 else "Geser jari")
-	steppers.append(paint_mode)
-	paint_mode.call()
+	var paint_mode := func(): mode.text = "Kontrol: %s" % ("Tombol panah" if save.ctrl == 1 else "Setir geser")
 	mode.pressed.connect(func():
 		save.ctrl = 1 - save.ctrl
 		save.write_file()
 		paint_mode.call())
-	_stepper(card, "sens", "Sensitif belok", 1, 5, NAVY, Color(0, 0, 0, 0))
+	var s_geser := _stepper(card, "sens", "Sensitif setir", 1, 5, NAVY, Color(0, 0, 0, 0))
+	var s_tombol := _stepper(card, "sens_btn", "Sensitif tombol", 1, 5, NAVY, Color(0, 0, 0, 0))
+	var show_sens := func():
+		paint_mode.call()
+		s_geser.visible = save.ctrl == 0
+		s_tombol.visible = save.ctrl == 1
+	steppers.append(show_sens)
+	show_sens.call()
+	mode.pressed.connect(show_sens)
 	_stepper(card, "cam_dist", "Jarak kamera", 1, 5, NAVY, Color(0, 0, 0, 0))
 	_stepper(card, "cam_follow", "Kamera ikut", 1, 5, NAVY, Color(0, 0, 0, 0))
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.3.0", 24)
+	_text(v, "Versi 0.4.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
-func _stepper(parent: Node, key: String, label: String, low: int, high: int, color: Color, outline: Color) -> void:
+func _stepper(parent: Node, key: String, label: String, low: int, high: int, color: Color, outline: Color) -> HBoxContainer:
 	var row := _row(parent, 12)
 	var less := _button(row, "-", BLUE, 44, 84)
 	less.custom_minimum_size.x = 96
@@ -431,7 +439,7 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 	var paint := func():
 		var v: int = save.get(key)
 		var word := str(v)
-		if key == "sens":
+		if key.begins_with("sens"):
 			word = ["Sangat pelan", "Pelan", "Sedang", "Cepat", "Sangat cepat"][v - 1]
 		elif key == "cam_dist":
 			word = ["Sangat dekat", "Dekat", "Sedang", "Jauh", "Sangat jauh"][v - 1]
@@ -446,6 +454,7 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 		paint.call()
 	less.pressed.connect(func(): change.call(-1))
 	more.pressed.connect(func(): change.call(1))
+	return row
 
 
 func _hud() -> void:
@@ -466,6 +475,8 @@ func _hud() -> void:
 	stop.pressed.connect(func(): pause.emit(true))
 	_space(v)
 	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
+	stick_ring = _dot(page, 120, Color(1, 1, 1, 0.3))
+	stick_knob = _dot(page, 76, Color(0.13, 0.55, 0.92, 0.8))
 	arrow_gap = Control.new()
 	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arrow_gap.custom_minimum_size.y = 210
@@ -557,6 +568,28 @@ func set_weapon(item: int, ink_time: float) -> void:
 		weapon.scale = Vector2(0.4, 0.4)
 		create_tween().tween_property(weapon, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK)
 	weapon_now = item
+
+
+func _dot(page: Control, size: float, color: Color) -> Panel:
+	var p := Panel.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(int(size / 2))
+	p.add_theme_stylebox_override("panel", s)
+	p.size = Vector2(size, size)
+	p.visible = false
+	page.add_child(p)
+	return p
+
+
+## Penanda setir geser: lingkaran di titik tempel dan bulatan yang mengikuti jari.
+func set_stick(shown: bool, from: Vector2, x: float) -> void:
+	stick_ring.visible = shown
+	stick_knob.visible = shown
+	if shown:
+		stick_ring.position = from - stick_ring.size * 0.5
+		stick_knob.position = Vector2(x, from.y) - stick_knob.size * 0.5
 
 
 func set_arrows(shown: bool, pressed: int) -> void:
