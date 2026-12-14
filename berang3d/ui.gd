@@ -1,0 +1,656 @@
+extends CanvasLayer
+## Semua tampilan: pembuka, menu, toko, pengaturan, layar main, hasil.
+
+signal play
+signal replay
+signal to_menu
+signal pause(on: bool)
+signal settings_changed
+signal host_room
+signal join_room
+signal connect_ip(ip: String)
+signal leave_room
+signal start_match(bots: int)
+
+const Art := preload("res://art.gd")
+const Save := preload("res://save.gd")
+const Race := preload("res://race.gd")
+const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
+const BUILD := 1
+const NAVY := Color(0.06, 0.22, 0.38)
+const ORANGE := Color(1.0, 0.56, 0.08)
+const BLUE := Color(0.13, 0.55, 0.92)
+const GREEN := Color(0.18, 0.72, 0.38)
+
+var save: RefCounted
+var pages := {}
+var current := ""
+var font: FontVariation
+var update_url := ""
+
+var menu_coins: Label
+var menu_best: Label
+var shop_coins: Label
+var shop_list: VBoxContainer
+var toggles := {}
+var hearts: HBoxContainer
+var lbl_drops: Label
+var lbl_rank: Label
+var lbl_hint: Label
+var lbl_pop: Label
+var pop_tween: Tween
+var bar_marks: Array = []
+var res_title: Label
+var res_text: Label
+var res_coins: Label
+var btn_update: Button
+var btn_again: Button
+var together_note: Label
+var host_info: Label
+var host_status: Label
+var btn_start: Button
+var bot_buttons: Array = []
+var bot_choice := 0
+var room_list: VBoxContainer
+var join_note: Label
+var weapon: Button
+var weapon_icon: Control
+var weapon_name: Label
+var weapon_now := 0
+var ink: Control
+
+
+func setup(data: RefCounted) -> void:
+	save = data
+	font = _weight(600)
+	var t := Theme.new()
+	t.default_font = font
+	t.default_font_size = 34
+	for page in ["splash", "menu", "shop", "settings", "hud", "pause", "result", "together", "host", "join"]:
+		var root := Control.new()
+		root.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.theme = t
+		root.visible = false
+		add_child(root)
+		pages[page] = root
+	_splash()
+	_menu()
+	_shop()
+	_settings()
+	_hud()
+	_pause()
+	_result()
+	_together()
+	_host()
+	_join()
+	_check_update()
+
+
+func show_page(name: String) -> void:
+	current = name
+	for k in pages:
+		pages[k].visible = k == name or (k == "hud" and name in ["pause", "result"])
+	if name == "menu":
+		menu_coins.text = str(save.coins)
+		menu_best.text = "Rekor tetesan: %d" % save.best
+		btn_update.visible = update_url != ""
+	elif name == "shop":
+		_fill_shop()
+	var p: Control = pages[name]
+	p.modulate.a = 0.0
+	create_tween().tween_property(p, "modulate:a", 1.0, 0.25)
+
+
+# ---------- bahan dasar ----------
+
+func _weight(w: int) -> FontVariation:
+	var f := FontVariation.new()
+	f.base_font = load("res://font/Fredoka.ttf")
+	f.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): w}
+	return f
+
+
+func _text(parent: Node, text: String, size: int, color := Color.WHITE, outline := NAVY, bold := 600) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_override("font", _weight(bold))
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	if outline.a > 0.0:
+		l.add_theme_color_override("font_outline_color", outline)
+		l.add_theme_constant_override("outline_size", int(size * 0.22))
+	parent.add_child(l)
+	return l
+
+
+func _box(color: Color, radius := 34, lip := 0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(radius)
+	s.set_content_margin_all(18)
+	s.content_margin_left = 30
+	s.content_margin_right = 30
+	if lip > 0:
+		s.border_width_bottom = lip
+		s.border_color = color.darkened(0.35)
+	s.shadow_color = Color(0, 0.1, 0.2, 0.22)
+	s.shadow_size = 6
+	s.shadow_offset = Vector2(0, 6)
+	return s
+
+
+func _button(parent: Node, text: String, color: Color, size := 38, height := 108) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, height)
+	b.add_theme_font_override("font", _weight(700))
+	b.add_theme_font_size_override("font_size", size)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_disabled_color"]:
+		b.add_theme_color_override(c, Color.WHITE)
+	b.add_theme_color_override("font_outline_color", color.darkened(0.55))
+	b.add_theme_constant_override("outline_size", 8)
+	b.add_theme_stylebox_override("normal", _box(color, 36, 12))
+	b.add_theme_stylebox_override("hover", _box(color.lightened(0.06), 36, 12))
+	b.add_theme_stylebox_override("pressed", _box(color.darkened(0.12), 36, 4))
+	b.add_theme_stylebox_override("disabled", _box(Color(0.6, 0.66, 0.72), 36, 12))
+	var shine := Panel.new()
+	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gs := StyleBoxFlat.new()
+	gs.bg_color = Color(1, 1, 1, 0.22)
+	gs.set_corner_radius_all(20)
+	shine.add_theme_stylebox_override("panel", gs)
+	shine.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	shine.offset_left = 18
+	shine.offset_right = -18
+	shine.offset_top = 8
+	shine.offset_bottom = height * 0.32
+	b.add_child(shine)
+	parent.add_child(b)
+	return b
+
+
+func _column(parent: Control, margin := 40) -> VBoxContainer:
+	var m := MarginContainer.new()
+	m.set_anchors_preset(Control.PRESET_FULL_RECT)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right"]:
+		m.add_theme_constant_override("margin_" + side, margin)
+	m.add_theme_constant_override("margin_top", 56)
+	m.add_theme_constant_override("margin_bottom", 56)
+	parent.add_child(m)
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 22)
+	m.add_child(v)
+	return v
+
+
+func _row(parent: Node, gap := 16) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", gap)
+	parent.add_child(h)
+	return h
+
+
+func _space(parent: Node) -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(c)
+	return c
+
+
+func _chip(parent: Node, icon: String, text: String) -> Label:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", _box(Color(1, 1, 1, 0.92), 40))
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(p)
+	var h := _row(p, 10)
+	h.add_child(Art.make(icon, 46))
+	return _text(h, text, 36, NAVY, Color(0, 0, 0, 0), 700)
+
+
+func _card(parent: Node) -> VBoxContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", _box(Color(0.97, 0.99, 1.0, 0.96), 48))
+	parent.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 20)
+	p.add_child(v)
+	return v
+
+
+func _dim(page: Control, alpha: float) -> void:
+	var r := ColorRect.new()
+	r.color = Color(0.02, 0.1, 0.2, alpha)
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page.add_child(r)
+
+
+# ---------- halaman ----------
+
+func _splash() -> void:
+	var page: Control = pages["splash"]
+	var bg := ColorRect.new()
+	bg.color = Color(0.10, 0.50, 0.85)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page.add_child(bg)
+	var v := _column(page)
+	_space(v)
+	var logo := Art.make("logo", 420)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	logo.pivot_offset = Vector2(210, 210)
+	v.add_child(logo)
+	_text(v, "BERANG", 112, Color(1.0, 0.86, 0.2), NAVY, 700)
+	_text(v, "MELUNCUR", 82, Color.WHITE, NAVY, 700)
+	_space(v)
+	_text(v, "Siap-siap basah...", 34)
+	bg.gui_input.connect(func(e: InputEvent):
+		if e is InputEventScreenTouch and e.pressed and current == "splash":
+			show_page("menu"))
+
+
+func start_splash() -> void:
+	show_page("splash")
+	var logo: Control = pages["splash"].get_child(1).get_child(0).get_child(1)
+	logo.scale = Vector2(0.2, 0.2)
+	var t := create_tween()
+	t.tween_property(logo, "scale", Vector2.ONE, 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(logo, "rotation", -0.1, 0.15)
+	t.tween_property(logo, "rotation", 0.1, 0.2)
+	t.tween_property(logo, "rotation", 0.0, 0.15)
+	t.tween_interval(1.2)
+	t.tween_callback(func():
+		if current == "splash":
+			show_page("menu"))
+
+
+func _menu() -> void:
+	var v := _column(pages["menu"])
+	var top := _row(v)
+	menu_coins = _chip(top, "coin", "0")
+	_space(top)
+	var gear := _button(top, "Atur", BLUE, 30, 84)
+	gear.pressed.connect(func(): show_page("settings"))
+	_text(v, "BERANG", 108, Color(1.0, 0.86, 0.2), NAVY, 700)
+	var sub := _text(v, "MELUNCUR", 76, Color.WHITE, NAVY, 700)
+	sub.add_theme_constant_override("line_spacing", -20)
+	_space(v)
+	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
+	btn_update.pressed.connect(func(): OS.shell_open(update_url))
+	_text(v, "Level 1  •  Lembah Salju", 40, Color.WHITE, NAVY, 700)
+	menu_best = _text(v, "", 30)
+	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
+	go.pressed.connect(func(): play.emit())
+	go.resized.connect(func(): go.pivot_offset = go.size * 0.5)
+	var beat := create_tween().set_loops()
+	beat.tween_property(go, "scale", Vector2(1.04, 1.04), 0.6).set_trans(Tween.TRANS_SINE)
+	beat.tween_property(go, "scale", Vector2.ONE, 0.6).set_trans(Tween.TRANS_SINE)
+	var duo := _button(v, "Main Bareng", GREEN, 42, 112)
+	duo.pressed.connect(func(): show_together(""))
+	var shop := _button(v, "Toko", BLUE, 38, 104)
+	shop.pressed.connect(func(): show_page("shop"))
+
+
+func _shop() -> void:
+	var page: Control = pages["shop"]
+	_dim(page, 0.45)
+	var v := _column(page)
+	var top := _row(v)
+	_text(top, "Toko", 68, Color(1.0, 0.86, 0.2), NAVY, 700)
+	_space(top)
+	shop_coins = _chip(top, "coin", "0")
+	shop_list = VBoxContainer.new()
+	shop_list.add_theme_constant_override("separation", 20)
+	v.add_child(shop_list)
+	_space(v)
+	var back := _button(v, "Kembali", BLUE)
+	back.pressed.connect(func(): show_page("menu"))
+
+
+func _fill_shop() -> void:
+	shop_coins.text = str(save.coins)
+	for c in shop_list.get_children():
+		c.queue_free()
+	for it in Save.ITEMS:
+		var h := _row(_card(shop_list))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(info)
+		var name := _text(info, it[1], 36, NAVY, Color(0, 0, 0, 0), 700)
+		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var desc := _text(info, it[2], 25, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
+		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var have: bool = save.owned.has(it[0])
+		var b := _button(h, "Punya" if have else "%d koin" % it[3], GREEN if have else ORANGE, 30, 90)
+		b.custom_minimum_size.x = 190
+		b.disabled = have or save.coins < it[3]
+		var id: String = it[0]
+		b.pressed.connect(func():
+			if save.buy(id):
+				_fill_shop())
+
+
+func _settings() -> void:
+	var page: Control = pages["settings"]
+	_dim(page, 0.45)
+	var v := _column(page)
+	_space(v)
+	var card := _card(v)
+	_text(card, "Pengaturan", 56, NAVY, Color(0, 0, 0, 0), 700)
+	for pair in [["sound", "Efek suara"], ["music", "Musik"], ["vibrate", "Getar"]]:
+		var key: String = pair[0]
+		var label: String = pair[1]
+		var b := _button(card, "", GREEN, 36, 96)
+		toggles[key] = b
+		var paint := func():
+			var on: bool = save.get(key)
+			b.text = "%s: %s" % [label, "Nyala" if on else "Mati"]
+			b.add_theme_stylebox_override("normal", _box(GREEN if on else Color(0.55, 0.62, 0.70), 36, 12))
+			b.add_theme_stylebox_override("hover", b.get_theme_stylebox("normal"))
+		paint.call()
+		b.pressed.connect(func():
+			save.set(key, not save.get(key))
+			save.write_file()
+			paint.call()
+			settings_changed.emit())
+	var back := _button(card, "Sip, kembali", BLUE)
+	back.pressed.connect(func(): show_page("menu"))
+	_space(v)
+	_text(v, "Versi 0.1.0", 24)
+
+
+func _hud() -> void:
+	var page: Control = pages["hud"]
+	var v := _column(page, 28)
+	var top := _row(v)
+	var left := VBoxContainer.new()
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(left)
+	hearts = _row(left, 6)
+	lbl_drops = _chip(left, "drop", "0")
+	_space(top)
+	lbl_rank = _text(top, "", 64, Color(1.0, 0.86, 0.2), NAVY, 700)
+	_space(top)
+	var stop := _button(top, "II", BLUE, 34, 90)
+	stop.custom_minimum_size.x = 100
+	stop.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	stop.pressed.connect(func(): pause.emit(true))
+	_space(v)
+	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
+
+	lbl_pop = _text(page, "", 72, Color(1.0, 0.89, 0.2), NAVY, 700)
+	lbl_pop.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	lbl_pop.visible = false
+
+	ink = Art.make("ink", 720)
+	ink.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ink.visible = false
+	page.add_child(ink)
+	weapon = _button(page, "", Color(0.55, 0.28, 0.85), 30, 180)
+	weapon.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	weapon.offset_left = -220
+	weapon.offset_right = -40
+	weapon.offset_top = -430
+	weapon.offset_bottom = -250
+	weapon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	weapon.visible = false
+	weapon_icon = Art.make("w1", 104)
+	weapon_icon.position = Vector2(38, 18)
+	weapon.add_child(weapon_icon)
+	weapon_name = _text(weapon, "", 28, Color.WHITE, NAVY, 700)
+	weapon_name.position = Vector2(0, 124)
+	weapon_name.size = Vector2(180, 40)
+
+	var bar := Panel.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_theme_stylebox_override("panel", _box(Color(1, 1, 1, 0.85), 12))
+	bar.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	bar.offset_left = -46
+	bar.offset_right = -28
+	bar.offset_top = -260
+	bar.offset_bottom = 260
+	page.add_child(bar)
+	for c in [Color(0.93, 0.25, 0.30), Color(0.25, 0.75, 0.40), Color(0.62, 0.35, 0.85), Color(0.95, 0.45, 0.70), BLUE]:
+		var m := Panel.new()
+		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		m.add_theme_stylebox_override("panel", _box(c, 15))
+		m.size = Vector2(32, 32)
+		m.position = Vector2(-7, 488)
+		bar.add_child(m)
+		bar_marks.append(m)
+
+
+func set_progress(i: int, fraction: float) -> void:
+	bar_marks[i].position.y = 488.0 * (1.0 - clampf(fraction, 0.0, 1.0))
+
+
+func set_racers(count: int, mine: int) -> void:
+	var colors := [BLUE, Color(0.93, 0.25, 0.30), Color(0.25, 0.75, 0.40), Color(0.62, 0.35, 0.85), Color(0.95, 0.45, 0.70)]
+	for i in bar_marks.size():
+		bar_marks[i].visible = i < count
+		bar_marks[i].add_theme_stylebox_override("panel", _box(colors[i], 15))
+		bar_marks[i].z_index = 1 if i == mine else 0
+
+
+func set_weapon(item: int, ink_time: float) -> void:
+	ink.visible = ink_time > 0.0
+	ink.modulate.a = clampf(ink_time, 0.0, 1.0)
+	weapon.visible = item > 0
+	if item != weapon_now and item > 0:
+		weapon_icon.kind = "w%d" % item
+		weapon_icon.queue_redraw()
+		weapon_name.text = Race.NAMES[item]
+		weapon.pivot_offset = Vector2(90, 90)
+		weapon.scale = Vector2(0.4, 0.4)
+		create_tween().tween_property(weapon, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK)
+	weapon_now = item
+
+
+func weapon_hit(pos: Vector2) -> bool:
+	return weapon.visible and weapon.get_global_rect().grow(20).has_point(pos)
+
+
+func update_hud(lives: int, drops: int, rank: int, hint: String) -> void:
+	while hearts.get_child_count() < lives:
+		hearts.add_child(Art.make("heart", 52))
+	for i in hearts.get_child_count():
+		hearts.get_child(i).visible = i < lives
+	if lbl_drops.text != str(drops):
+		lbl_drops.text = str(drops)
+	var r := "#%d" % rank if rank > 0 else ""
+	if lbl_rank.text != r:
+		lbl_rank.text = r
+	if lbl_hint.text != hint:
+		lbl_hint.text = hint
+
+
+func say(text: String) -> void:
+	lbl_pop.text = text
+	lbl_pop.visible = true
+	var h := get_viewport().get_visible_rect().size.y
+	lbl_pop.position.y = h * 0.30
+	lbl_pop.modulate.a = 1.0
+	if pop_tween:
+		pop_tween.kill()
+	pop_tween = create_tween()
+	pop_tween.tween_property(lbl_pop, "position:y", h * 0.24, 0.7)
+	pop_tween.tween_property(lbl_pop, "modulate:a", 0.0, 0.35)
+
+
+func _pause() -> void:
+	var page: Control = pages["pause"]
+	_dim(page, 0.55)
+	var v := _column(page, 80)
+	_space(v)
+	var card := _card(v)
+	_text(card, "Jeda dulu", 60, NAVY, Color(0, 0, 0, 0), 700)
+	_button(card, "Lanjut", ORANGE).pressed.connect(func(): pause.emit(false))
+	_button(card, "Ulangi", BLUE).pressed.connect(func(): replay.emit())
+	_button(card, "Ke menu", BLUE).pressed.connect(func(): to_menu.emit())
+	_space(v)
+
+
+func _result() -> void:
+	var page: Control = pages["result"]
+	_dim(page, 0.5)
+	var v := _column(page, 60)
+	_space(v)
+	var card := _card(v)
+	res_title = _text(card, "", 58, ORANGE, NAVY, 700)
+	res_text = _text(card, "", 32, NAVY, Color(0, 0, 0, 0), 600)
+	var row := _row(card)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(Art.make("coin", 64))
+	res_coins = _text(row, "", 54, NAVY, Color(0, 0, 0, 0), 700)
+	btn_again = _button(card, "Gas lagi!", ORANGE, 44, 120)
+	btn_again.pressed.connect(func(): replay.emit())
+	_button(card, "Ke menu", BLUE, 34, 96).pressed.connect(func(): to_menu.emit())
+	_space(v)
+
+
+func result(title: String, detail: String, coins: int, again := "Gas lagi!") -> void:
+	btn_again.visible = again != ""
+	res_title.text = title
+	res_text.text = detail
+	res_coins.text = "+%d" % coins
+	show_page("result")
+
+
+## Tombol unduh hanya muncul bila di GitHub ada versi lebih baru.
+func _check_update() -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 12.0
+	add_child(http)
+	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray):
+		if code != 200:
+			return
+		var data = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and int(data.get("build", 0)) > BUILD:
+			update_url = str(data.get("url", ""))
+			if current == "menu":
+				btn_update.visible = true)
+	http.request(UPDATE_JSON)
+
+
+# ---------- main bareng ----------
+
+func _page_card(page: String, title: String) -> VBoxContainer:
+	var root: Control = pages[page]
+	_dim(root, 0.45)
+	var v := _column(root)
+	_space(v)
+	var card := _card(v)
+	_text(card, title, 56, NAVY, Color(0, 0, 0, 0), 700)
+	_space(v)
+	return card
+
+
+func _note(card: VBoxContainer, text: String, size := 30) -> Label:
+	var l := _text(card, text, size, NAVY, Color(0, 0, 0, 0), 500)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 540
+	return l
+
+
+func _together() -> void:
+	var card := _page_card("together", "Main Bareng")
+	_note(card, "Dua HP harus di WiFi atau hotspot yang sama.")
+	together_note = _note(card, "", 28)
+	together_note.add_theme_color_override("font_color", Color(0.85, 0.2, 0.2))
+	_button(card, "Buat Ruang", ORANGE).pressed.connect(func(): host_room.emit())
+	_button(card, "Gabung ke Teman", GREEN).pressed.connect(func(): join_room.emit())
+	_button(card, "Kembali", BLUE).pressed.connect(func(): show_page("menu"))
+
+
+func show_together(note: String) -> void:
+	together_note.text = note
+	together_note.visible = note != ""
+	show_page("together")
+
+
+func _host() -> void:
+	var card := _page_card("host", "Ruang Kamu")
+	host_status = _note(card, "", 36)
+	host_info = _note(card, "", 26)
+	_note(card, "Lawan komputer", 32)
+	var row := _row(card, 12)
+	for n in 4:
+		var b := _button(row, "1 vs 1" if n == 0 else "+%d" % n, BLUE, 30, 90)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func(): _pick_bots(n))
+		bot_buttons.append(b)
+	btn_start = _button(card, "Mulai!", ORANGE, 46, 120)
+	btn_start.pressed.connect(func(): start_match.emit(bot_choice))
+	_button(card, "Batal", BLUE, 32, 90).pressed.connect(func(): leave_room.emit())
+
+
+func _pick_bots(n: int) -> void:
+	bot_choice = n
+	for i in bot_buttons.size():
+		var color := ORANGE if i == n else Color(0.55, 0.62, 0.70)
+		bot_buttons[i].add_theme_stylebox_override("normal", _box(color, 36, 12))
+		bot_buttons[i].add_theme_stylebox_override("hover", _box(color, 36, 12))
+
+
+func show_host(ips: Array) -> void:
+	host_info.text = "Kalau teman tidak menemukan ruang,\nketik alamat ini: %s" % (", ".join(PackedStringArray(ips)) if ips.size() > 0 else "(belum tersambung WiFi)")
+	_pick_bots(bot_choice)
+	friend_here(false)
+	show_page("host")
+
+
+func friend_here(here: bool) -> void:
+	host_status.text = "Teman sudah masuk!" if here else "Menunggu teman..."
+	btn_start.disabled = not here
+
+
+func _join() -> void:
+	var card := _page_card("join", "Gabung")
+	join_note = _note(card, "")
+	room_list = VBoxContainer.new()
+	room_list.add_theme_constant_override("separation", 14)
+	card.add_child(room_list)
+	var input := LineEdit.new()
+	input.placeholder_text = "atau ketik alamat teman"
+	input.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	input.custom_minimum_size.y = 88
+	input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+	input.add_theme_font_size_override("font_size", 34)
+	input.add_theme_color_override("font_color", NAVY)
+	input.add_theme_color_override("font_placeholder_color", Color(0.45, 0.55, 0.65))
+	input.add_theme_stylebox_override("normal", _box(Color(0.88, 0.93, 0.98), 30))
+	card.add_child(input)
+	_button(card, "Sambung", GREEN, 36, 100).pressed.connect(func(): connect_ip.emit(input.text))
+	_button(card, "Batal", BLUE, 32, 90).pressed.connect(func(): leave_room.emit())
+
+
+func show_join() -> void:
+	for c in room_list.get_children():
+		room_list.remove_child(c)
+		c.queue_free()
+	join_note.text = "Mencari ruang temanmu..."
+	show_page("join")
+
+
+func add_room(ip: String) -> void:
+	for c in room_list.get_children():
+		if c.get_meta("ip") == ip:
+			return
+	var b := _button(room_list, "Masuk ke ruang %s" % ip.get_slice(".", 3), ORANGE, 36, 100)
+	b.set_meta("ip", ip)
+	b.pressed.connect(func(): connect_ip.emit(ip))
+	join_note.text = "Ketemu! Tekan untuk masuk."
+
+
+func join_status(text: String) -> void:
+	join_note.text = text

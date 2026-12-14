@@ -1,0 +1,834 @@
+extends Node3D
+
+const Race := preload("res://race.gd")
+const W := preload("res://world3d.gd")
+const Ui := preload("res://ui.gd")
+const Save := preload("res://save.gd")
+const Net := preload("res://net.gd")
+const Gear := preload("res://gear.gd")
+
+var gear: Node3D
+var fire_finger := -1
+
+var race: RefCounted
+var world: Node3D
+var otters: Array = []
+var sprays: Array = []
+var flames: Array = []
+var trails: Array = []
+var trail_points: Array = []
+var drop_nodes: Array = []
+var blades: Array[Node3D] = []
+var sling: Node3D
+var cam: Camera3D
+var snow: CPUParticles3D
+var sounds := {}
+var t := 0.0
+var drag := Vector2.ZERO
+var lift := 0.0
+
+var ui: CanvasLayer
+var net: Node
+var data: RefCounted
+var playing := false      # false = layar menu
+var paused := false
+var ended := false
+var earned := 0
+var mode := ""            # "" = sendirian, "tuan" = pembuat ruang, "tamu" = yang bergabung
+var bots := 0             # jumlah lawan komputer saat main bareng
+var golds: Array = [false, false]
+var send_clock := 0.0
+
+
+func _ready() -> void:
+	_environment()
+	data = Save.new()
+	data.load_file()
+	for n in ["drop", "pop", "hit", "boost", "jump", "land", "splash", "fall", "win", "music"]:
+		var p := AudioStreamPlayer.new()
+		var s: AudioStreamWAV = load("res://sfx/%s.wav" % n)
+		if n == "music":
+			s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			s.loop_end = int(s.get_length() * s.mix_rate)
+			p.volume_db = -9.0
+		p.stream = s
+		p.max_polyphony = 3
+		add_child(p)
+		sounds[n] = p
+	net = Net.new()
+	net.name = "Net"
+	add_child(net)
+	ui = Ui.new()
+	add_child(ui)
+	ui.setup(data)
+	ui.play.connect(_solo)
+	ui.replay.connect(_again)
+	ui.to_menu.connect(_menu)
+	ui.pause.connect(_pause)
+	ui.settings_changed.connect(_music)
+	ui.host_room.connect(_host_room)
+	ui.join_room.connect(_join_room)
+	ui.connect_ip.connect(_connect_ip)
+	ui.leave_room.connect(func():
+		net.close()
+		mode = ""
+		ui.show_page("menu"))
+	ui.start_match.connect(_host_start)
+	net.room_found.connect(ui.add_room)
+	net.friend_changed.connect(_friend)
+	net.failed.connect(_failed)
+	net.begin.connect(_guest_start)
+	net.got_input.connect(_from_friend)
+	net.got_state.connect(_from_host_state)
+	net.got_events.connect(_from_host_events)
+	_new_race()
+	var args := OS.get_cmdline_user_args()
+	if "--shot" in args:
+		_shots()
+	elif "--uji-tuan" in args or "--uji-tamu" in args:
+		_test_net("--uji-tuan" in args)
+	else:
+		ui.start_splash()
+		_music()
+
+
+func _music() -> void:
+	if data.music and not sounds["music"].playing:
+		sounds["music"].play()
+	elif not data.music:
+		sounds["music"].stop()
+
+
+func _sfx(n: String) -> void:
+	if data.sound:
+		sounds[n].play()
+
+
+func _buzz(ms: int) -> void:
+	if data.vibrate:
+		Input.vibrate_handheld(ms)
+
+
+func _solo() -> void:
+	mode = ""
+	_start()
+
+
+func _start() -> void:
+	_new_race()
+	playing = true
+	ui.show_page("hud")
+
+
+func _menu() -> void:
+	net.close()
+	mode = ""
+	_new_race()
+	playing = false
+	ui.show_page("menu")
+
+
+func _again() -> void:
+	if mode == "":
+		_start()
+	elif mode == "tuan":
+		_host_start(bots)
+
+
+# ---------- ruang main bareng ----------
+
+func _host_room() -> void:
+	if net.host():
+		mode = "tuan"
+		ui.show_host(net.my_ips())
+	else:
+		ui.show_together("Ruang gagal dibuat. Coba lagi.")
+
+
+func _join_room() -> void:
+	mode = "tamu"
+	net.set_meta("gold", data.owned.has("ban_emas"))
+	net.search()
+	ui.show_join()
+
+
+func _connect_ip(ip: String) -> void:
+	net.set_meta("gold", data.owned.has("ban_emas"))
+	if ip.strip_edges() != "" and net.join(ip):
+		ui.join_status("Menyambung...")
+	else:
+		ui.join_status("Alamatnya belum benar.")
+
+
+func _friend(here: bool) -> void:
+	if mode == "tuan":
+		ui.friend_here(here)
+		if not here and playing:
+			_failed("Teman keluar dari permainan.")
+	elif here:
+		ui.join_status("Sudah masuk! Tunggu temanmu menekan Mulai.")
+
+
+func _failed(reason: String) -> void:
+	net.close()
+	mode = ""
+	_new_race()
+	playing = false
+	ui.show_together(reason)
+
+
+func _host_start(count: int) -> void:
+	if net.friend == 0:
+		return
+	bots = count
+	golds = [data.owned.has("ban_emas"), net.friend_gold]
+	net.start_game(bots, golds)
+	_start()
+
+
+func _guest_start(count: int, gold_list: Array) -> void:
+	mode = "tamu"
+	bots = count
+	golds = gold_list
+	_start()
+
+
+func _from_friend(kind: String, value: float) -> void:
+	if not playing or mode != "tuan":
+		return
+	var other: RefCounted = race.racers[1]
+	match kind:
+		"tarik":
+			other.pull = value
+		"lepas":
+			other.pull = value
+			race.launch(1)
+		"setir":
+			other.target = clampf(value, -Race.HALF, Race.HALF)
+		"salto":
+			race.flip(1)
+		"senjata":
+			race.use(1)
+
+
+func _from_host_state(state: Array) -> void:
+	if playing and mode == "tamu":
+		var sent: float = race.player.pull
+		race.unpack(state)
+		if race.phase == Race.Phase.AIM:
+			race.player.pull = sent
+
+
+func _from_host_events(list: Array, taken: Array) -> void:
+	if not playing or mode != "tamu":
+		return
+	for n in taken:
+		race.drop_list[n][3] = true
+	for e in list:
+		_react_one(e[0], e[1])
+
+
+func _pause(on: bool) -> void:
+	# saat main bareng balapan tetap jalan, hanya menunya yang muncul
+	paused = on and mode == ""
+	ui.show_page("pause" if on else "hud")
+
+
+func _finish() -> void:
+	ended = true
+	var me: RefCounted = race.player
+	var place: int = race.position_of(race.local)
+	var done: bool = me.finish > 0.0
+	earned = me.drops * 2 + ([60, 40, 25, 10, 10][place - 1] if done else 0)
+	data.coins += earned
+	data.best = maxi(data.best, me.drops)
+	data.races += 1
+	data.write_file()
+	var title := "Waduh, kandas!"
+	var detail := "Nyawanya habis, coba lagi yuk"
+	if done:
+		title = ["Juara 1, mantap!", "Juara 2, tipis!", "Juara 3, lumayan", "Finis juga!", "Finis juga!"][place - 1]
+		detail = "%d tetesan  |  %d salto  |  %.0f detik" % [me.drops, me.flips, me.finish]
+	var again := "Gas lagi!"
+	if mode != "":
+		var mine: int = race.position_of(race.local)
+		var friend_place: int = race.position_of(1 - race.local)
+		title = "Kamu menang!" if mine < friend_place else "Temanmu menang!"
+		detail = "Kamu urutan %d, teman urutan %d\n%d tetesan lawan %d" % [mine, friend_place,
+				me.drops, race.racers[1 - race.local].drops]
+		if mode == "tamu":
+			again = ""
+	ui.result(title, detail, earned, again)
+
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_WM_GO_BACK_REQUEST or ui == null:
+		return
+	match ui.current:
+		"menu":
+			get_tree().quit()
+		"shop", "settings", "together":
+			ui.show_page("menu")
+		"host", "join":
+			net.close()
+			mode = ""
+			ui.show_page("together")
+		"hud":
+			_pause(true)
+		"pause":
+			_pause(false)
+
+
+func _environment() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.02, 0.48, 0.86)
+	sky_mat.sky_horizon_color = Color(0.72, 0.90, 1.0)
+	sky_mat.ground_horizon_color = Color(0.85, 0.93, 1.0)
+	sky_mat.ground_bottom_color = Color(0.75, 0.86, 0.95)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.70, 0.80, 0.98)
+	env.ambient_light_energy = 0.34
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.75, 0.89, 1.0)
+	env.fog_depth_begin = 140.0
+	env.fog_depth_end = 520.0
+	env.fog_sky_affect = 0.0
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48, -35, 0)
+	sun.light_color = Color(1.0, 0.95, 0.86)
+	sun.light_energy = 0.62
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 45.0
+	add_child(sun)
+	cam = Camera3D.new()
+	cam.fov = 68.0
+	cam.far = 600.0
+	add_child(cam)
+	snow = _particles(Color(1, 1, 1, 0.9), 0.07, 140, 3.0)
+	snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	snow.emission_box_extents = Vector3(16, 1, 20)
+	snow.direction = Vector3(0, -1, 0)
+	snow.initial_velocity_min = 2.0
+	snow.initial_velocity_max = 4.0
+	snow.gravity = Vector3.ZERO
+	add_child(snow)
+
+
+func _particles(c: Color, r: float, amount: int, life: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	var m := W.ball(r, 6)
+	m.material = W.mat(c, true)
+	p.mesh = m
+	p.amount = amount
+	p.lifetime = life
+	p.local_coords = false
+	p.spread = 25.0
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p
+
+
+func _new_race() -> void:
+	if world:
+		world.queue_free()
+	if mode == "":
+		race = Race.new()
+	else:
+		race = Race.new(2, bots, 0 if mode == "tuan" else 1)
+	if mode == "" and data.owned.has("nyawa"):
+		race.lives = 4
+	if mode == "" and data.owned.has("magnet"):
+		race.player.magnet = 1.6
+	if mode == "" and data.owned.has("gelembung"):
+		race.player.bubble = 0.5
+	world = Node3D.new()
+	add_child(world)
+	W.terrain(world)
+	W.cliffs(world)
+	blades = W.scenery(world)
+	for b in race.boosts:
+		W.boost_arrow(world, b[0], b[1])
+	for r in race.ramps:
+		W.ramp(world, r[0], r[1], r[2])
+	for k in race.rocks:
+		W.rock(world, k[0], k[1], k[2])
+	drop_nodes.clear()
+	for it in race.drop_list:
+		drop_nodes.append(W.drop(world, W.at(it[0], it[1], 1.0 + it[2])))
+	_finish_gate()
+
+	otters.clear()
+	sprays.clear()
+	flames.clear()
+	trails.clear()
+	trail_points.clear()
+	var furs := [Color(0.62, 0.38, 0.20), Color(0.42, 0.47, 0.56), Color(0.90, 0.55, 0.18), Color(0.28, 0.26, 0.33), Color(0.70, 0.62, 0.55)]
+	var sleds := [Color(0.10, 0.62, 0.95), Color(0.93, 0.25, 0.30), Color(0.25, 0.75, 0.40), Color(0.62, 0.35, 0.85), Color(0.95, 0.45, 0.70)]
+	for i in race.racers.size():
+		var gold: bool = (data.owned.has("ban_emas") if i == 0 else false) if mode == "" else (i < 2 and golds[i])
+		var sled: Color = Color(1.0, 0.76, 0.08) if gold else sleds[i]
+		var o := W.otter(world, furs[i], sled)
+		otters.append(o)
+		var sp := _particles(Color(1, 1, 1, 0.85), 0.14, 36, 0.55)
+		sp.direction = Vector3(0, 0.8, 1)
+		sp.initial_velocity_min = 3.0
+		sp.initial_velocity_max = 8.0
+		sp.gravity = Vector3(0, -14, 0)
+		sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		sp.emission_box_extents = Vector3(0.9, 0.1, 0.2)
+		o["root"].add_child(sp)
+		sp.position = Vector3(0, 0.15, 0.9)
+		sprays.append(sp)
+		var pair: Array = []
+		for s in [-1.0, 1.0]:
+			var f := _particles(Color.WHITE, 0.2, 60, 0.22)
+			f.material_override = null
+			f.direction = Vector3(0, 0.1, 1)
+			f.spread = 6.0
+			var fm := StandardMaterial3D.new()
+			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fm.vertex_color_use_as_albedo = true
+			var fire := W.ball(0.2, 6)
+			fire.material = fm
+			f.mesh = fire
+			var ramp := Gradient.new()
+			ramp.set_color(0, Color(1.0, 0.82, 0.05, 1.0))
+			ramp.add_point(0.45, Color(1.0, 0.36, 0.0, 0.95))
+			ramp.set_color(2, Color(0.8, 0.08, 0.0, 0.0))
+			f.color_ramp = ramp
+			f.initial_velocity_min = 9.0
+			f.initial_velocity_max = 15.0
+			f.gravity = Vector3.ZERO
+			var curve := Curve.new()
+			curve.add_point(Vector2(0, 1))
+			curve.add_point(Vector2(1, 0.1))
+			f.scale_amount_curve = curve
+			f.position = Vector3(s * 0.85, 0.5, 1.0)
+			f.emitting = false
+			o["root"].add_child(f)
+			pair.append(f)
+		flames.append(pair)
+		var trail := MeshInstance3D.new()
+		trail.mesh = ImmediateMesh.new()
+		trail.material_override = W.mat(Color(0.30, 0.62, 0.86, 0.55), true)
+		trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(trail)
+		trails.append(trail)
+		trail_points.append([])
+
+	sling = Node3D.new()
+	world.add_child(sling)
+	for s in [-1.0, 1.0]:
+		W.add(sling, W.cone(0.28, 0.22, 2.4), Color(0.55, 0.34, 0.20), W.at(0.0, s * 3.2, 1.2))
+	for s in [-1.0, 1.0]:
+		W.add(sling, W.box(1, 0.16, 0.16), Color(0.90, 0.68, 0.36))
+	paused = false
+	ended = false
+	ui.set_racers(race.racers.size(), race.local)
+	gear = Gear.new()
+	world.add_child(gear)
+	gear.setup(race, otters)
+	_sync(0.0)
+
+
+func _finish_gate() -> void:
+	var d := Race.LENGTH
+	for s in [-1.0, 1.0]:
+		W.add(world, W.cone(0.35, 0.35, 8.0), Color(0.95, 0.3, 0.3), W.at(d, s * 12.0, 4.0))
+	var y := W.surf(d, 0.0)
+	for i in 24:
+		for j in 2:
+			W.add(world, W.box(1.0, 0.8, 0.2), Color.BLACK if (i + j) % 2 == 0 else Color.WHITE,
+					Vector3(-11.5 + i, y + 7.6 - j * 0.8, -d))
+
+
+func _fire() -> void:
+	if not playing or race.player.item == 0:
+		return
+	if mode == "tamu":
+		race.player.item = 0
+		_sfx("jump")
+		net.send_input("senjata", 0.0)
+	else:
+		race.use()
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		if e.pressed and playing and not paused and ui.current == "hud" and ui.weapon_hit(e.position):
+			fire_finger = e.index
+			_fire()
+			get_viewport().set_input_as_handled()
+		elif not e.pressed and e.index == fire_finger:
+			fire_finger = -1
+			get_viewport().set_input_as_handled()
+	elif e is InputEventScreenDrag and e.index == fire_finger:
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not playing or paused or ui.current != "hud":
+		return
+	var guest := mode == "tamu"
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			drag = Vector2.ZERO
+			if race.flip():
+				_sfx("jump")
+				if guest:
+					net.send_input("salto", 0.0)
+		elif race.phase == Race.Phase.AIM:
+			if guest:
+				if race.pull >= 0.15 and not race.player.ready:
+					race.player.ready = true
+					net.send_input("lepas", race.pull)
+					_sfx("boost")
+			elif race.launch():
+				_sfx("boost")
+	elif e is InputEventScreenDrag:
+		drag += e.relative
+		var size := get_viewport().get_visible_rect().size
+		if race.phase == Race.Phase.AIM and not race.player.ready:
+			race.pull = clampf(drag.y / (size.y * 0.18), 0.0, 1.0)
+		elif race.phase == Race.Phase.RIDE:
+			race.steer(e.relative.x * 40.0 / size.x)
+			if guest:
+				net.send_input("setir", race.player.target)
+
+
+func _process(delta: float) -> void:
+	if paused or (mode == "" and ui.current in ["pause", "result"]):
+		return
+	var dt := minf(delta, 0.05)
+	if playing:
+		if mode == "tamu":
+			race.predict(dt)
+		else:
+			race.step(dt)
+			for e in race.events:
+				_react_one(e[0], e[1])
+			if mode == "tuan":
+				if not race.events.is_empty() or not race.taken.is_empty():
+					net.send_events(race.events.duplicate(), race.taken.duplicate())
+				send_clock -= delta
+				if send_clock <= 0.0:
+					send_clock = 1.0 / 30.0
+					net.send_state(race.pack())
+			race.events.clear()
+	_sync(dt)
+	if playing and not ended and (race.phase == Race.Phase.DONE or race.phase == Race.Phase.OVER):
+		if mode == "tuan":
+			net.send_state(race.pack())
+		_finish()
+
+
+func _react_one(who: int, e: String) -> void:
+	if e == "fall" and who < trail_points.size():
+		trail_points[who].clear()
+	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur"] and who < otters.size():
+		gear.blast(who)
+	if who != race.local:
+		return
+	match e:
+		"drop":
+			_sfx("drop")
+		"boost":
+			_sfx("boost")
+			ui.say("Wuiiih, ngebut!")
+		"jump":
+			_sfx("jump")
+		"land":
+			_sfx("land")
+		"bump":
+			_sfx("hit")
+			ui.say("Senggol dong!")
+			_buzz(40)
+		"pop":
+			_sfx("pop")
+			ui.say("Pelindung pecah!")
+		"hit":
+			_sfx("hit")
+			ui.say("Aduh, kejedot!")
+			_buzz(120)
+		"tumble":
+			_sfx("hit")
+			ui.say("Gedubrak!")
+		"flip":
+			ui.say("Salto keren!")
+		"fall":
+			_sfx("fall")
+			ui.say("Yah, kecebur!")
+		"dapat":
+			_sfx("drop")
+			ui.say("Dapat %s!" % Race.NAMES[race.player.item] if race.player.item > 0 else "Dapat senjata!")
+		"pakai":
+			_sfx("boost")
+		"rudal", "batu", "bom", "petir", "pisang", "lumpur":
+			_sfx("hit")
+			_buzz(100)
+			ui.say({"rudal": "Kena rudal!", "batu": "Ketimpuk batu!", "bom": "Kena bom salju!",
+					"petir": "Kesamber petir!", "pisang": "Kepeleset!", "lumpur": "Nyangkut lumpur!"}[e])
+		"tinta":
+			ui.say("Layarmu kena tinta!")
+		"tahan":
+			ui.say("Perisai nahan!")
+		"win":
+			_sfx("splash")
+			_sfx("win")
+
+
+func _texts() -> void:
+	var hint := ""
+	var me: RefCounted = race.player
+	if race.phase == Race.Phase.AIM:
+		hint = "Menunggu temanmu..." if me.ready else "Tarik ke bawah, lepas!"
+	elif race.phase == Race.Phase.RIDE:
+		if mode != "" and me.finish > 0.0:
+			hint = "Kamu sudah finis!\nTunggu temanmu..."
+		elif mode != "" and me.lives <= 0:
+			hint = "Nyawamu habis.\nTunggu temanmu..."
+		elif me.air:
+			hint = "Ketuk! Salto!"
+		elif me.d < 120.0:
+			hint = "Geser kiri-kanan,\nkejar panah kuning!"
+	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
+	ui.update_hud(me.lives, me.drops, race.position_now() if race.phase == Race.Phase.RIDE else 0, hint)
+
+
+## Uji dua salinan game di satu komputer.
+func _test_net(as_host: bool) -> void:
+	if as_host:
+		_host_room()
+		while net.friend == 0:
+			await get_tree().process_frame
+		_host_start(2)
+	else:
+		_join_room()
+		var found := [""]
+		net.room_found.connect(func(ip: String): found[0] = ip)
+		var waited := 0.0
+		while found[0] == "" and waited < 4.0:
+			await get_tree().create_timer(0.2).timeout
+			waited += 0.2
+		print("UJI ruang ditemukan: ", found[0] if found[0] != "" else "tidak")
+		_connect_ip(found[0] if found[0] != "" else "127.0.0.1")
+		while not playing:
+			await get_tree().process_frame
+	race.player.pull = 1.0
+	if as_host:
+		race.launch()
+	else:
+		net.send_input("lepas", 1.0)
+	var steer_clock := 0.0
+	var shot := false
+	while not ended and playing:
+		await get_tree().process_frame
+		for b in race.boosts:
+			if b[0] - race.player.d > 0 and b[0] - race.player.d < 45:
+				race.player.target = b[1]
+		steer_clock -= get_process_delta_time()
+		if not as_host and steer_clock <= 0.0:
+			steer_clock = 0.1
+			net.send_input("setir", race.player.target)
+		if not as_host and not shot and race.player.d > 200.0:
+			shot = true
+			if DisplayServer.get_name() != "headless":
+				_save("shot_tamu.png")
+	var list := []
+	for r in race.racers:
+		list.append("%.0f/%.0f/%d" % [r.d, r.finish, r.drops])
+	print("UJI %s selesai=%s pembalap(jarak/finis/tetesan)=%s" % ["tuan" if as_host else "tamu", ended, list])
+	await get_tree().create_timer(1.0).timeout
+	get_tree().quit()
+
+
+func _sync(dt: float) -> void:
+	t += dt
+	var p: RefCounted = race.player
+	for i in race.racers.size():
+		var r: RefCounted = race.racers[i]
+		var o: Dictionary = otters[i]
+		var root: Node3D = o["root"]
+		var back: float = 0.0
+		if race.phase == Race.Phase.AIM and r.human:
+			back = r.pull * 2.6
+		var pos := W.at(r.d - back, r.x, r.h)
+		root.position = pos
+		root.rotation = Vector3(-atan(W.SLOPE) if not r.air else clampf(r.vy * 0.02, -0.25, 0.25),
+				clampf(-r.vx * 0.035, -0.45, 0.45), clampf(-r.vx * 0.02, -0.25, 0.25))
+		o["spin"].rotation.x = r.flip / Race.FLIP_TIME * TAU if r.flip >= 0.0 else 0.0
+		var bubble: MeshInstance3D = o["bubble"]
+		bubble.visible = r.bubble > 0.0
+		var k: float = 0.45 + r.bubble * 0.55
+		bubble.scale = Vector3(k, k, k)
+		var riding: bool = race.phase == Race.Phase.RIDE and not r.air
+		sprays[i].emitting = riding
+		for f in flames[i]:
+			f.emitting = r.boost > 0.0
+		if riding:
+			_trail(i, r)
+		elif r.air and not trail_points[i].is_empty() and trail_points[i][-1] != null:
+			trail_points[i].append(null)
+		ui.set_progress(i, 0.0 if race.phase == Race.Phase.AIM else r.d / Race.LENGTH)
+		root.visible = playing or i == race.local
+		if not playing:
+			root.rotation = Vector3(0, PI + sin(t * 0.8) * 0.35, 0)
+
+	for i in race.drop_list.size():
+		var it: Array = race.drop_list[i]
+		var n: Node3D = drop_nodes[i]
+		n.visible = not it[3] and absf(it[0] - p.d - 60.0) < 90.0
+		if n.visible:
+			n.rotation.y = t * 2.0
+	for hub in blades:
+		hub.rotation.z = t * 0.9
+
+	sling.visible = playing and race.phase == Race.Phase.AIM
+	if sling.visible:
+		var seat := W.at(-race.pull * 2.6 + 1.1, p.x, 0.8)
+		var mid: float = 0.0 if mode == "" else (-3.0 if race.local == 0 else 3.0)
+		for k in 2:
+			sling.get_child(k).position = W.at(0.0, mid + (-3.2 if k == 0 else 3.2), 1.2)
+		for i in 2:
+			var side := -1.0 if i == 0 else 1.0
+			var a := W.at(0.0, mid + side * 3.2, 2.0)
+			var rope: Node3D = sling.get_child(2 + i)
+			rope.position = (a + seat) * 0.5
+			rope.basis = Basis(Quaternion(Vector3.RIGHT, (seat - a).normalized())).scaled_local(Vector3(a.distance_to(seat), 1, 1))
+
+	# kamera mengikuti di belakang
+	var base: float = -p.d * W.SLOPE
+	var fast := clampf((p.speed - 26.0) / 22.0, 0.0, 1.0)
+	var over_gap := 0.0
+	for g in Race.GAPS:
+		if p.d > g - 22.0 and p.d < g + Race.GAP_LEN + 8.0:
+			over_gap = 1.0
+	lift = lerpf(lift, over_gap, minf(1.0, dt * 3.0))
+	cam.position = Vector3(p.x * 0.9, base + 5.6 + p.h * 0.7 + lift * 4.0, -p.d + 8.8 + fast)
+	cam.look_at(Vector3(p.x * 0.96, base + 0.9 + p.h * 0.6 - lift * 4.0, -p.d - 9.0))
+	cam.fov = lerpf(cam.fov, 66.0 + fast * 12.0, minf(1.0, dt * 4.0))
+	snow.position = cam.position + Vector3(0, 6, -16)
+	if not playing:
+		var seat := W.at(0.0, 0.0)
+		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 3.1, 7.4)
+		cam.look_at(seat + Vector3(0, 0.5, 0))
+		cam.fov = 62.0
+	gear.update(t)
+	_texts()
+
+
+func _trail(i: int, r: RefCounted) -> void:
+	var pts: Array = trail_points[i]
+	var here := W.at(r.d, r.x, 0.07)
+	if not pts.is_empty() and pts[-1] != null and pts[-1].distance_to(here) < 1.0:
+		return
+	pts.append(here)
+	while pts.size() > 70:
+		pts.pop_front()
+	var mesh: ImmediateMesh = trails[i].mesh
+	mesh.clear_surfaces()
+	var half := 0.55 if r.boost <= 0.0 else 0.85
+	var started := false
+	for n in range(1, pts.size()):
+		var a = pts[n - 1]
+		var b = pts[n]
+		if a == null or b == null or a.distance_to(b) > 6.0:
+			continue
+		if not started:
+			mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+			started = true
+		# dua alur sejajar, makin tipis di ujung belakang
+		var w := 0.2 * float(n) / pts.size() + 0.04
+		for s in [-half, half]:
+			var off := Vector3(s, 0, 0)
+			for v in [a + off + Vector3(-w, 0, 0), b + off + Vector3(-w, 0, 0), b + off + Vector3(w, 0, 0),
+					a + off + Vector3(-w, 0, 0), b + off + Vector3(w, 0, 0), a + off + Vector3(w, 0, 0)]:
+				mesh.surface_add_vertex(v)
+	if started:
+		mesh.surface_end()
+
+
+## Mengambil gambar contoh untuk diperiksa.
+func _shots() -> void:
+	ui.show_page("splash")
+	await get_tree().create_timer(0.6).timeout
+	_save("shot_0.png")
+	_menu()
+	await get_tree().create_timer(0.6).timeout
+	_save("shot_1.png")
+	data.coins = 250
+	ui.show_page("shop")
+	await get_tree().create_timer(0.6).timeout
+	_save("shot_2.png")
+	_start()
+	await _frames(20)
+	var mid := Vector2(get_window().size) * 0.5
+	var down := InputEventScreenTouch.new()
+	down.pressed = true
+	down.position = mid
+	Input.parse_input_event(down)
+	var move := InputEventScreenDrag.new()
+	move.position = mid + Vector2(0, 300)
+	move.relative = Vector2(0, 300)
+	Input.parse_input_event(move)
+	var up := InputEventScreenTouch.new()
+	up.position = mid + Vector2(0, 300)
+	Input.parse_input_event(up)
+	await _frames(3)
+	print("SENTUH fase=%d kecepatan=%.0f" % [race.phase, race.player.speed])
+	while race.player.d < 243.0 and race.phase == Race.Phase.RIDE:
+		race.lives = 3
+		await get_tree().process_frame
+	race.player.item = 1
+	race.traps.append([900, 3, race.player.d + 7.0, race.player.x - 3.0, 1])
+	race.shots.append([901, 1, race.player.d + 6.0, race.player.x + 2.0, 0, -1, 9.0])
+	_sync(0.016)
+	await get_tree().create_timer(0.35).timeout
+	_save("shot_3.png")
+	var tap := InputEventScreenTouch.new()
+	tap.pressed = true
+	tap.index = 1
+	tap.position = get_viewport().get_final_transform() * ui.weapon.get_global_rect().get_center()
+	Input.parse_input_event(tap)
+	await _frames(3)
+	print("SENJATA sisa=%d peluru=%d" % [race.player.item, race.shots.size()])
+	_pause(true)
+	await get_tree().create_timer(0.6).timeout
+	_save("shot_4.png")
+	_pause(false)
+	while race.phase == Race.Phase.RIDE:
+		race.lives = 3
+		race.step(1.0 / 30.0)
+	await get_tree().create_timer(0.8).timeout
+	_save("shot_5.png")
+	_menu()
+	ui.show_page("together")
+	await get_tree().create_timer(0.5).timeout
+	_save("shot_6.png")
+	ui.show_host(["192.168.1.5"])
+	ui.friend_here(true)
+	await get_tree().create_timer(0.5).timeout
+	_save("shot_7.png")
+	ui.show_join()
+	ui.add_room("192.168.1.5")
+	await get_tree().create_timer(0.5).timeout
+	_save("shot_8.png")
+	get_tree().quit()
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _save(name: String) -> void:
+	get_viewport().get_texture().get_image().save_png("res://" + name)
