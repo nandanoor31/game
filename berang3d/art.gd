@@ -2,6 +2,7 @@ extends Control
 ## Gambar datar buatan kode: logo berang-berang, hati, tetesan, koin.
 
 var kind := "logo"
+var splash_seed := 0
 
 
 static func make(what: String, side: float) -> Control:
@@ -19,6 +20,51 @@ func _circle(p: Vector2, r: float, c: Color, sx := 1.0, sy := 1.0) -> void:
 		var a := TAU * i / 40.0
 		pts.append(p + Vector2(cos(a) * r * sx, sin(a) * r * sy))
 	draw_colored_polygon(pts, c)
+
+
+## Satu gumpalan tinta bertepi bergelombang, dengan percikan membulat dan lelehan.
+func _blob(rng: RandomNumberGenerator, c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	var p1 := rng.randf() * TAU
+	var p2 := rng.randf() * TAU
+	var k1 := rng.randi_range(3, 4)
+	var k2 := rng.randi_range(6, 9)
+	for i in 64:
+		var a := TAU * i / 64.0
+		var far := 1.0 + 0.14 * sin(a * k1 + p1) + 0.09 * sin(a * k2 + p2)
+		pts.append(c + Vector2.from_angle(a) * r * far)
+	draw_colored_polygon(pts, col)
+	# juluran: makin keluar makin kecil, ujungnya bulat
+	for i in rng.randi_range(3, 6):
+		var away := Vector2.from_angle(rng.randf() * TAU)
+		var reach := r * rng.randf_range(1.25, 1.9)
+		var w := r * rng.randf_range(0.12, 0.22)
+		draw_line(c + away * r * 0.6, c + away * reach, col, w, true)
+		_circle(c + away * reach, w * rng.randf_range(0.7, 1.2), col)
+	for i in rng.randi_range(3, 8):    # titik-titik di sekitarnya
+		var away := Vector2.from_angle(rng.randf() * TAU) * r * rng.randf_range(1.5, 2.8)
+		_circle(c + away, r * rng.randf_range(0.06, 0.2), col)
+	if rng.randf() < 0.45:    # lelehan ke bawah
+		var w := r * rng.randf_range(0.18, 0.32)
+		var long := r * rng.randf_range(1.2, 3.0)
+		var at := c + Vector2(rng.randf_range(-0.4, 0.4) * r, 0.0)
+		draw_rect(Rect2(at - Vector2(w * 0.5, 0.0), Vector2(w, long)), col)
+		_circle(at + Vector2(0, long), w * 0.75, col)
+
+func _ink() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = splash_seed
+	# layar dibagi kotak supaya cipratan menyebar, lalu posisinya digeser acak
+	var cols := 4
+	var rows := 6
+	for y in rows:
+		for x in cols:
+			if rng.randf() < 0.07:
+				continue
+			var c := Vector2((x + rng.randf()) / cols * size.x, (y + rng.randf()) / rows * size.y)
+			var r := size.x * rng.randf_range(0.09, 0.19)
+			var shade := rng.randf_range(0.0, 0.06)
+			_blob(rng, c, r, Color(0.05 + shade, 0.03, 0.12 + shade, rng.randf_range(0.95, 1.0)))
 
 
 func _draw() -> void:
@@ -42,13 +88,7 @@ func _draw() -> void:
 			_circle(m, s * 0.38, Color(1.0, 0.80, 0.12))
 			_circle(m, s * 0.22, Color(1.0, 0.90, 0.45))
 		"ink":
-			var black := Color(0.05, 0.03, 0.12, 0.94)
-			for spot in [[0.3, 0.3, 0.22], [0.72, 0.44, 0.26], [0.42, 0.62, 0.18], [0.8, 0.2, 0.12], [0.18, 0.55, 0.11]]:
-				var c := Vector2(size.x * spot[0], size.y * spot[1])
-				var r: float = size.x * spot[2]
-				_circle(c, r, black)
-				for k in 7:
-					_circle(c + Vector2.from_angle(k * 0.9 + spot[0] * 5.0) * r, r * 0.28, black)
+			_ink()
 		"w1":
 			draw_colored_polygon(PackedVector2Array([m + Vector2(0, -s * 0.48), m + Vector2(s * 0.17, -s * 0.2),
 					m + Vector2(-s * 0.17, -s * 0.2)]), Color.WHITE)

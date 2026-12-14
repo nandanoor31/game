@@ -4,14 +4,14 @@ extends Node
 signal room_found(ip: String)
 signal friend_changed(here: bool)
 signal failed(reason: String)
-signal begin(bots: int, golds: Array)
+signal begin(bots: int, golds: Array, map: int, layout: int)
 signal got_state(data: Array)
 signal got_events(events: Array, taken: Array)
 signal got_input(kind: String, value: float)
 
 const PORT := 47621
 const FIND_PORT := 47622
-const VERSION := 1
+const VERSION := 2
 
 var is_host := false
 var friend := 0             # nomor sambungan teman, 0 = belum ada
@@ -148,13 +148,13 @@ func _refuse() -> void:
 	failed.emit("Versi game beda. Samakan dulu di kedua HP.")
 
 
-func start_game(bots: int, golds: Array) -> void:
-	_begin.rpc_id(friend, bots, golds)
+func start_game(bots: int, golds: Array, map: int, layout: int) -> void:
+	_begin.rpc_id(friend, bots, golds, map, layout)
 
 
 @rpc("authority", "reliable")
-func _begin(bots: int, golds: Array) -> void:
-	begin.emit(bots, golds)
+func _begin(bots: int, golds: Array, map: int, layout: int) -> void:
+	begin.emit(bots, golds, map, layout)
 
 
 func send_state(data: Array) -> void:

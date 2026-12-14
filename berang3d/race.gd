@@ -6,10 +6,21 @@ enum Phase { AIM, RIDE, DONE, OVER }
 enum Item { NONE, RUDAL, BATU, PISANG, LUMPUR, BOM, PETIR, PERISAI, TURBO, TINTA }
 
 const NAMES := ["", "Rudal", "Batu", "Pisang", "Lumpur", "Bom Salju", "Petir", "Perisai", "Turbo", "Tinta"]
-const LENGTH := 1300.0
-const HALF := 17.0          # setengah lebar arena
-const GAPS := [430.0, 880.0]
-const GAP_LEN := 24.0
+const Maps := preload("res://maps.gd")
+const LENGTH := 2600.0
+const HALF := 13.0          # setengah lebar arena
+static var map_no := 0
+static var curve := PackedFloat32Array()   # geseran jalan ke samping tiap 1 m
+static var forks: Array = []               # [d awal, d akhir] pulau di tengah jalan
+const ISLAND := 3.5                        # setengah lebar pulau
+const FORK_LEN := 90.0
+# per peta: [besar tikungan, panjang tikungan, lurusan di antaranya, jumlah cabang]
+const ROADS := [[15.0, 115.0, 60.0, 3], [17.0, 110.0, 45.0, 3], [19.0, 105.0, 35.0, 4],
+		[21.0, 100.0, 22.0, 4], [23.0, 100.0, 12.0, 5]]
+static var layout := 1       # acakan bentuk tanjakan; sama di kedua HP
+var gap_lanes: Array = []    # [d jurang, jalur panah]
+static var GAPS: Array = Maps.LIST[0]["gaps"]
+const GAP_LEN := 32.0
 const RAMP_LEN := 7.0
 const RAMP_H := 2.4
 const GRAV := 22.0
@@ -23,6 +34,7 @@ class Racer:
 	var h := 0.0
 	var vy := 0.0
 	var speed := 0.0
+	var bump_wait := 0.0    # jeda sebelum bisa memantul lagi
 	var knock := 0.0        # dorongan samping akibat senggolan
 	var target := 0.0
 	var bubble := 0.0
@@ -32,7 +44,7 @@ class Racer:
 	var safe := 0.0
 	var vx := 0.0
 	var human := false
-	var lives := 3
+	var lives := 5
 	var drops := 0
 	var flips := 0
 	var magnet := 0.0
@@ -51,7 +63,8 @@ class Racer:
 		return finish > 0.0 or (human and lives <= 0)
 
 
-var phase := Phase.AIM
+var phase := Phase.AIM    # AIM = masih hitung mundur
+var count := 3.0
 var time := 0.0
 var humans := 1
 var local := 0              # nomor pembalap milik HP ini
@@ -71,9 +84,6 @@ var next_id := 1
 var rng := RandomNumberGenerator.new()
 
 # jalan pintas ke data pemain di HP ini
-var pull: float:
-	get: return player.pull
-	set(v): player.pull = v
 var lives: int:
 	get: return player.lives
 	set(v): player.lives = v
@@ -85,7 +95,9 @@ var rank: int:
 	get: return position_of(local)
 
 
-func _init(human_count := 1, bots := 3, mine := 0) -> void:
+func _init(human_count := 1, bots := 3, mine := 0, map := 0) -> void:
+	map_no = map
+	GAPS = Maps.LIST[map]["gaps"]
 	humans = human_count
 	local = mine
 	rng.seed = 99
@@ -107,12 +119,145 @@ func _init(human_count := 1, bots := 3, mine := 0) -> void:
 	_build()
 
 
-func _build() -> void:
-	var map := RandomNumberGenerator.new()
-	map.seed = 21
+## Tanjakan di depan jurang: bolong di tengah, hilang di pinggir, atau keduanya.
+## Jalur panah kuning selalu ada tanjakannya.
+func _gap_ramp(mix: RandomNumberGenerator, g: float, lane: float) -> void:
+	var style := mix.randi_range(0, 2)
+	var edge := HALF if style == 0 else 9.0
+	var spans: Array = [[-edge, edge]]
+	if style != 1:
+		var holes: Array = [-7.0, 0.0, 7.0]
+		holes.erase(lane)
+		var hole: float = holes[mix.randi_range(0, 1)]
+		spans = [[-edge, hole - 3.5], [hole + 3.5, edge]]
+	for s in spans:
+		if s[1] - s[0] >= 2.0:
+			ramps.append([g - RAMP_LEN, (s[0] + s[1]) * 0.5, (s[1] - s[0]) * 0.5])
+
+
+static func bend(d: float) -> float:
+	if curve.is_empty():
+		return 0.0
+	var at := clampf(d, 0.0, curve.size() - 2.0)
+	var i := int(at)
+	return lerpf(curve[i], curve[i + 1], at - i)
+
+
+static func island(d: float) -> float:
+	for f in forks:
+		if d > f[0] and d < f[1]:
+			return ISLAND * minf(smoothstep(0.0, 18.0, d - f[0]), smoothstep(0.0, 18.0, f[1] - d))
+	return 0.0
+
+
+## Seberapa boleh jalan menikung di titik ini (0 di start, jurang, dan finis).
+func _open(d: float) -> float:
+	var w := smoothstep(70.0, 100.0, d) * (1.0 - smoothstep(LENGTH - 110.0, LENGTH - 70.0, d))
 	for g in GAPS:
-		ramps.append([g - RAMP_LEN, 0.0, HALF])
-		var lane: float = [-7.0, 0.0, 7.0][map.randi_range(0, 2)]
+		var away := maxf(maxf(g - 70.0 - d, d - (g + GAP_LEN + 15.0)), 0.0)
+		w *= smoothstep(0.0, 25.0, away)
+	return w
+
+
+func _make_road() -> void:
+	var mix := RandomNumberGenerator.new()
+	mix.seed = layout + 7
+	var road: Array = ROADS[map_no]
+	curve = PackedFloat32Array()
+	var c := 0.0
+	var turn := 1.0 if mix.randf() < 0.5 else -1.0
+	var left := 0.0        # sisa panjang tikungan yang sedang berjalan
+	var rest := 0.0        # sisa lurusan
+	for i in int(LENGTH) + 700:
+		var open := _open(float(i))
+		if left > 0.0:
+			var u: float = 1.0 - left / road[1]
+			c += turn * road[0] * 6.0 * u * (1.0 - u) / road[1] * open
+			left -= 1.0
+			if left <= 0.0:
+				rest = road[2]
+				if mix.randf() < 0.75:
+					turn = -turn
+				if absf(c) > 45.0:
+					turn = -signf(c)
+		elif rest > 0.0:
+			rest -= 1.0
+		elif open >= 1.0:
+			left = road[1]
+		curve.append(c)
+	# cabang: pulau di tengah, jauh dari jurang
+	forks = []
+	var d := 160.0 + mix.randf_range(0.0, 60.0)
+	while d < LENGTH - FORK_LEN - 100.0 and forks.size() < road[3]:
+		var free := true
+		for g in GAPS:
+			if d + FORK_LEN > g - 110.0 and d < g + GAP_LEN + 40.0:
+				free = false
+		if free:
+			forks.append([d, d + FORK_LEN])
+			d += FORK_LEN + 180.0
+		else:
+			d += 20.0
+
+
+## Bersihkan benda yang tertimpa pulau, lalu beri hadiah di tiap cabang.
+func _clear_forks() -> void:
+	var hit := func(at_d: float, x: float, size: float) -> bool:
+		return (island(at_d) > 0.0 or island(at_d + 8.0) > 0.0) and absf(x) < ISLAND + size
+	rocks = rocks.filter(func(k): return not hit.call(k[0], k[1], k[2] + 1.0))
+	boosts = boosts.filter(func(b): return not hit.call(b[0], b[1], 2.0))
+	drop_list = drop_list.filter(func(it): return not hit.call(it[0], it[1], 1.0))
+	ramps = ramps.filter(func(r): return not hit.call(r[0], r[1], r[2]))
+	boxes = boxes.filter(func(b): return not hit.call(b[0], b[1], 1.5))
+	var mix := RandomNumberGenerator.new()
+	mix.seed = layout + 19
+	for f in forks:
+		var side := 1.0 if mix.randf() < 0.5 else -1.0
+		boosts.append([f[0] + 40.0, side * 8.5])
+		for i in 8:
+			drop_list.append([f[0] + 25.0 + i * 5.0, -side * 8.5, 0.0, false])
+
+
+## Menabrak tepi jalan atau pulau.
+func _crash(i: int, away: float) -> void:
+	var r := racers[i]
+	if r.safe > 0.0:
+		return
+	r.safe = 1.3
+	r.speed *= 0.55
+	r.knock += away * 8.0
+	if r.human and r.shield <= 0.0:
+		if r.bubble >= 0.35:
+			r.bubble = 0.0
+			events.append([i, "pop"])
+		else:
+			_lose(i, "hit")
+
+
+func _walls(i: int) -> void:
+	var r := racers[i]
+	if r.h > 1.5:
+		return
+	var w := island(r.d)
+	if w > 0.3 and absf(r.x) < w + 0.7:
+		var side := 1.0 if r.x >= 0.0 else -1.0
+		r.x = side * (w + 0.7)
+		r.target = r.x
+		_crash(i, side)
+	elif r.human and absf(r.x) >= HALF - 0.05:
+		_crash(i, -signf(r.x))
+
+
+func _build() -> void:
+	_make_road()
+	var map := RandomNumberGenerator.new()
+	map.seed = 21 + map_no * 17
+	var mix := RandomNumberGenerator.new()
+	mix.seed = layout
+	for g in GAPS:
+		var lane: float = [-7.0, 0.0, 7.0][mix.randi_range(0, 2)]
+		_gap_ramp(mix, g, lane)
+		gap_lanes.append([g, lane])
 		boosts.append([g - 34.0, lane])
 		for i in 4:
 			drop_list.append([g + 4.0 + i * 5.0, lane, 3.6, false])
@@ -126,14 +271,17 @@ func _build() -> void:
 		if near:
 			d += 12.0
 			continue
-		var x := map.randf_range(-12.0, 12.0)
+		var x := map.randf_range(-10.0, 10.0)
+		# peta sulit: lebih sering ada rintangan
+		if Maps.LIST[map_no]["rocks"] > 1 and n % 6 == 2:
+			rocks.append([d + 13.0, map.randf_range(-12.0, 12.0), 1.2])
 		match n % 6:
 			0, 3:
 				for i in 6:
 					drop_list.append([d + i * 3.0, x, 0.0, false])
 			1, 4:
 				rocks.append([d, x, map.randf_range(1.0, 1.7)])
-				rocks.append([d + 6.0, clampf(-x + map.randf_range(-3, 3), -13, 13), 1.2])
+				rocks.append([d + 6.0, clampf(-x + map.randf_range(-3, 3), -11, 11), 1.2])
 			2:
 				boosts.append([d, x])
 			5:
@@ -143,10 +291,17 @@ func _build() -> void:
 		d += 26.0
 		n += 1
 	# barisan kotak misteri
-	for at_d in [110.0, 260.0, 360.0, 520.0, 650.0, 780.0, 990.0, 1100.0, 1200.0]:
-		for x in [-8.0, 0.0, 8.0]:
-			boxes.append([at_d, x, 0.0])
-
+	var at_d := 110.0
+	while at_d < LENGTH - 60.0:
+		var blocked := false
+		for g in GAPS:
+			if at_d > g - 30.0 and at_d < g + GAP_LEN + 20.0:
+				blocked = true
+		if not blocked:
+			for x in [-8.0, 0.0, 8.0]:
+				boxes.append([at_d, x, 0.0])
+		at_d += 135.0
+	_clear_forks()
 
 static func in_gap(d: float) -> bool:
 	for g in GAPS:
@@ -163,27 +318,17 @@ func ramp_height(d: float, x: float) -> float:
 	return 0.0
 
 
-## Pemain siap meluncur. Balapan mulai setelah semua pemain siap.
-func launch(i := -1) -> bool:
-	var r: Racer = player if i < 0 else racers[i]
-	if phase != Phase.AIM or r.ready or r.pull < 0.15:
-		if not r.ready:
-			r.pull = 0.0
-		return false
-	r.ready = true
-	for k in humans:
-		if not racers[k].ready:
-			return true
+## Hitungan habis: semua pembalap meluncur bersamaan.
+func go() -> void:
 	for k in racers.size():
 		var other := racers[k]
-		other.speed = 18.0 + 18.0 * other.pull if other.human else 26.0 + k - humans
+		other.speed = 34.0 if other.human else 26.0 + k - humans
+	count = 0.0
 	phase = Phase.RIDE
-	return true
-
 
 func steer(dx: float, i := -1) -> void:
 	var r: Racer = player if i < 0 else racers[i]
-	r.target = clampf(r.target + dx, -HALF, HALF)
+	r.target = clampf(clampf(r.target + dx, r.x - 2.0, r.x + 2.0), -HALF, HALF)
 
 
 func flip(i := -1) -> bool:
@@ -362,6 +507,10 @@ func step(dt: float) -> void:
 	taken.clear()
 	if phase != Phase.RIDE:
 		events.clear()
+		if phase == Phase.AIM:
+			count -= dt
+			if count <= 0.0:
+				go()
 		return
 	time += dt
 	for i in racers.size():
@@ -417,18 +566,25 @@ func _think(i: int) -> void:
 		var ahead: float = k[0] - r.d
 		if ahead > 0.0 and ahead < 18.0 and absf(k[1] - want) < k[2] + 1.6:
 			want = k[1] + (4.0 if want >= k[1] else -4.0)
+	for f in forks:
+		if r.d > f[0] - 50.0 and r.d < f[1] and absf(want) < ISLAND + 3.0:
+			want = (1.0 if r.x >= 0.0 else -1.0) * (ISLAND + 4.0)
+	for gl in gap_lanes:
+		if r.d > gl[0] - 100.0 and r.d < gl[0]:
+			want = gl[1]
 	r.target = clampf(want, -HALF + 1.0, HALF - 1.0)
 
 
 ## Gerak ke samping; dipakai juga oleh HP tamu supaya setirnya terasa langsung.
 static func slide(r: Racer, dt: float) -> void:
 	var old_x := r.x
-	var reach := 17.0 if r.human else 8.0
-	var steer_v := clampf((r.target - r.x) * 6.0, -reach, reach)
+	var reach := 12.0 if r.human else 8.0
+	var steer_v := clampf((r.target - r.x) * (9.0 if r.human else 6.0), -reach, reach)
 	if r.slip > 0.0:    # tergelincir: setir tidak menurut
 		steer_v = sin(r.slip * 11.0) * 12.0
 	r.x += (steer_v + r.knock) * dt
-	r.knock *= exp(-3.0 * dt)
+	r.target = clampf(r.target + r.knock * dt, -HALF, HALF)
+	r.knock *= exp(-2.4 * dt)
 	if absf(r.x) > HALF:    # gundukan salju di tepi
 		r.x = clampf(r.x, -HALF, HALF)
 		r.knock *= -0.3
@@ -441,6 +597,7 @@ func _move(i: int, dt: float) -> void:
 	if not r.human:
 		_think(i)
 	r.safe = maxf(0.0, r.safe - dt)
+	r.bump_wait = maxf(0.0, r.bump_wait - dt)
 	r.boost = maxf(0.0, r.boost - dt)
 	r.hurt = maxf(0.0, r.hurt - dt)
 	r.stun = maxf(0.0, r.stun - dt)
@@ -458,6 +615,9 @@ func _move(i: int, dt: float) -> void:
 		r.speed += (cruise - r.speed) * minf(1.0, dt * 0.5)
 	var before := r.d
 	r.d += r.speed * dt
+	if r.human:
+		_drift(r, before)
+	_walls(i)
 
 	if r.flip >= 0.0:
 		r.flip += dt
@@ -473,6 +633,8 @@ func _move(i: int, dt: float) -> void:
 			if in_gap(r.d):
 				if r.h < -5.0:
 					_fall(i)
+			elif r.h < -1.0:    # menabrak dinding seberang
+				_fall(i)
 			else:
 				_land(i)
 		return
@@ -483,8 +645,8 @@ func _move(i: int, dt: float) -> void:
 		if before < lip and r.d >= lip and absf(r.x - ramp[1]) <= ramp[2]:
 			r.air = true
 			r.h = RAMP_H
-			if (not r.human or r.hurt > 0.0) and in_gap(lip + 1.0):
-				r.speed = maxf(r.speed, 44.0 if r.human else 38.0)
+			if not r.human and in_gap(lip + 1.0):
+				r.speed = maxf(r.speed, 40.0)
 			r.vy = r.speed * 0.35
 			events.append([i, "jump"])
 			return
@@ -513,6 +675,12 @@ func _move(i: int, dt: float) -> void:
 					_lose(i, "hit")
 
 
+static func _drift(r: Racer, before: float) -> void:
+	var shift := bend(before) - bend(r.d)
+	r.x = clampf(r.x + shift, -HALF, HALF)
+	r.target = clampf(r.target + shift, -HALF, HALF)
+
+
 func _land(i: int) -> void:
 	var r := racers[i]
 	r.air = false
@@ -530,7 +698,7 @@ func _fall(i: int) -> void:
 	var r := racers[i]
 	for g in GAPS:
 		if r.d > g - 5.0 and r.d < g + GAP_LEN + 12.0:
-			r.d = g - 62.0
+			r.d = g - 95.0
 			break
 	r.h = 0.0
 	r.vy = 0.0
@@ -559,27 +727,33 @@ func _bump() -> void:
 				continue
 			var dx := b.x - a.x
 			var dd := b.d - a.d
-			if absf(dx) > 1.9 or absf(dd) > 2.0 or absf(a.h - b.h) > 1.5:
+			if absf(dx) > 2.1 or absf(dd) > 2.2 or absf(a.h - b.h) > 1.5:
 				continue
 			var side := signf(dx) if dx != 0.0 else 1.0
+			# dipisahkan sedikit demi sedikit supaya tidak meloncat
+			var soft := maxf(0.0, 2.1 - absf(dx)) * 0.12
+			a.x = clampf(a.x - side * soft, -HALF, HALF)
+			b.x = clampf(b.x + side * soft, -HALF, HALF)
+			if a.bump_wait > 0.0 or b.bump_wait > 0.0:
+				continue
+			a.bump_wait = 0.3
+			b.bump_wait = 0.3
 			var pa := a.speed * (1.0 + a.bubble) + absf(a.vx)
 			var pb := b.speed * (1.0 + b.bubble) + absf(b.vx)
-			var force := 16.0 + absf(a.vx - b.vx) * 0.5
+			# makin kencang saling mendekat, makin jauh pantulannya
+			var force := 18.0 + maxf(0.0, (a.vx - b.vx) * side) * 1.2
 			var ka := force * pb / (pa + pb)
 			var kb := force * pa / (pa + pb)
-			var fresh := absf(a.knock) < 3.0 and absf(b.knock) < 3.0
 			a.knock -= side * ka
 			b.knock += side * kb
-			var overlap := (1.9 - absf(dx)) * 0.5
-			a.x -= side * overlap
-			b.x += side * overlap
-			for pair in [[i, a, -side * ka], [j, b, side * kb]]:
-				var r: Racer = pair[1]
-				if r.human:
-					r.target = clampf(r.target + pair[2] * 0.18, -HALF, HALF)
-					if fresh:
-						events.append([pair[0], "bump"])
-
+			if absf(dd) > 0.6:    # tabrak dari belakang: yang depan terdorong maju
+				var front := b if dd > 0.0 else a
+				var rear := a if dd > 0.0 else b
+				front.speed += 3.0
+				rear.speed -= 3.0
+			for pair in [[i, a], [j, b]]:
+				if pair[1].human:
+					events.append([pair[0], "bump"])
 
 func _collect() -> void:
 	for k in humans:
@@ -611,7 +785,7 @@ func pack() -> Array:
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
-	return [phase, time, out, waits, shots, traps]
+	return [phase, time, out, waits, shots, traps, count]
 
 
 func unpack(data: Array) -> void:
@@ -651,10 +825,13 @@ func unpack(data: Array) -> void:
 		boxes[i][2] = data[3][i]
 	shots = data[4]
 	traps = data[5]
+	count = data[6]
 
 
 ## Di HP tamu: gerakkan perkiraan di antara kiriman supaya tetap mulus.
 func predict(dt: float) -> void:
+	if phase == Phase.AIM:
+		count = maxf(0.0, count - dt)
 	if phase != Phase.RIDE:
 		return
 	for s in shots:
@@ -663,9 +840,11 @@ func predict(dt: float) -> void:
 		var r := racers[i]
 		if r.stopped():
 			continue
+		var before := r.d
 		r.d += r.speed * dt
 		if i == local:
 			slide(r, dt)
+			_drift(r, before)
 		else:
 			r.x = clampf(r.x + r.vx * dt, -HALF, HALF)
 		if r.air:

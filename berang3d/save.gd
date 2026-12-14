@@ -3,7 +3,7 @@ extends RefCounted
 
 const PATH := "user://simpanan.json"
 const ITEMS := [
-	["nyawa", "Nyawa Cadangan", "Mulai dengan 4 nyawa", 300],
+	["nyawa", "Nyawa Cadangan", "Mulai dengan 6 nyawa", 300],
 	["magnet", "Magnet Air", "Tetesan lebih gampang kesedot", 220],
 	["gelembung", "Gelembung Awal", "Start sudah pakai pelindung", 160],
 	["ban_emas", "Ban Emas", "Biar paling kece di arena", 100],
@@ -16,6 +16,7 @@ var owned := {}
 var sound := true
 var music := true
 var vibrate := true
+var map := 0
 
 
 func load_file() -> void:
@@ -31,13 +32,14 @@ func load_file() -> void:
 	sound = bool(d.get("sound", true))
 	music = bool(d.get("music", true))
 	vibrate = bool(d.get("vibrate", true))
+	map = clampi(int(d.get("map", 0)), 0, 4)
 
 
 func write_file() -> void:
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
-				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate}))
+				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map}))
 
 
 func buy(id: String) -> bool:

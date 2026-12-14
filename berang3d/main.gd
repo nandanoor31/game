@@ -5,6 +5,8 @@ const W := preload("res://world3d.gd")
 const Ui := preload("res://ui.gd")
 const Save := preload("res://save.gd")
 const Net := preload("res://net.gd")
+const Maps := preload("res://maps.gd")
+const Scenery := preload("res://scenery.gd")
 const Gear := preload("res://gear.gd")
 
 var gear: Node3D
@@ -19,12 +21,19 @@ var trails: Array = []
 var trail_points: Array = []
 var drop_nodes: Array = []
 var blades: Array[Node3D] = []
-var sling: Node3D
 var cam: Camera3D
+var layout := 1
+var map_id := 0             # peta yang dikirim tuan rumah (dipakai HP tamu)
+var sky_ref: ProceduralSkyMaterial
+var env_ref: Environment
+var sun_ref: DirectionalLight3D
+var flickers: Array = []
+var cam_x := 0.0
+var cam_h := 0.0
 var snow: CPUParticles3D
 var sounds := {}
 var t := 0.0
-var drag := Vector2.ZERO
+var counted := 0             # angka hitung mundur yang sedang tampil
 var lift := 0.0
 
 var ui: CanvasLayer
@@ -62,6 +71,7 @@ func _ready() -> void:
 	add_child(ui)
 	ui.setup(data)
 	ui.play.connect(_solo)
+	ui.map_step.connect(_pick_map)
 	ui.replay.connect(_again)
 	ui.to_menu.connect(_menu)
 	ui.pause.connect(_pause)
@@ -109,12 +119,22 @@ func _buzz(ms: int) -> void:
 		Input.vibrate_handheld(ms)
 
 
+func _pick_map(step: int) -> void:
+	data.map = posmod(data.map + step, Maps.LIST.size())
+	data.write_file()
+	ui.show_map()
+	if not playing:
+		_new_race()
+
+
 func _solo() -> void:
 	mode = ""
 	_start()
 
 
 func _start() -> void:
+	if mode == "":
+		layout = randi()
 	_new_race()
 	playing = true
 	ui.show_page("hud")
@@ -182,12 +202,15 @@ func _host_start(count: int) -> void:
 		return
 	bots = count
 	golds = [data.owned.has("ban_emas"), net.friend_gold]
-	net.start_game(bots, golds)
+	layout = randi()
+	net.start_game(bots, golds, data.map, layout)
 	_start()
 
 
-func _guest_start(count: int, gold_list: Array) -> void:
+func _guest_start(count: int, gold_list: Array, map: int, seed_: int) -> void:
+	layout = seed_
 	mode = "tamu"
+	map_id = clampi(map, 0, Maps.LIST.size() - 1)
 	bots = count
 	golds = gold_list
 	_start()
@@ -198,11 +221,6 @@ func _from_friend(kind: String, value: float) -> void:
 		return
 	var other: RefCounted = race.racers[1]
 	match kind:
-		"tarik":
-			other.pull = value
-		"lepas":
-			other.pull = value
-			race.launch(1)
 		"setir":
 			other.target = clampf(value, -Race.HALF, Race.HALF)
 		"salto":
@@ -213,10 +231,7 @@ func _from_friend(kind: String, value: float) -> void:
 
 func _from_host_state(state: Array) -> void:
 	if playing and mode == "tamu":
-		var sent: float = race.player.pull
 		race.unpack(state)
-		if race.phase == Race.Phase.AIM:
-			race.player.pull = sent
 
 
 func _from_host_events(list: Array, taken: Array) -> void:
@@ -309,6 +324,9 @@ func _environment() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 45.0
 	add_child(sun)
+	sky_ref = sky_mat
+	env_ref = env
+	sun_ref = sun
 	cam = Camera3D.new()
 	cam.fov = 68.0
 	cam.far = 600.0
@@ -339,12 +357,15 @@ func _particles(c: Color, r: float, amount: int, life: float) -> CPUParticles3D:
 func _new_race() -> void:
 	if world:
 		world.queue_free()
+	var map: int = map_id if mode == "tamu" else data.map
+	Race.layout = layout
 	if mode == "":
-		race = Race.new()
+		race = Race.new(1, 3, 0, map)
 	else:
-		race = Race.new(2, bots, 0 if mode == "tuan" else 1)
+		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map)
+	_theme(map)
 	if mode == "" and data.owned.has("nyawa"):
-		race.lives = 4
+		race.lives = 6
 	if mode == "" and data.owned.has("magnet"):
 		race.player.magnet = 1.6
 	if mode == "" and data.owned.has("gelembung"):
@@ -353,17 +374,23 @@ func _new_race() -> void:
 	add_child(world)
 	W.terrain(world)
 	W.cliffs(world)
-	blades = W.scenery(world)
+	blades = Scenery.build(world, map)
 	for b in race.boosts:
 		W.boost_arrow(world, b[0], b[1])
 	for r in race.ramps:
 		W.ramp(world, r[0], r[1], r[2])
-	for k in race.rocks:
-		W.rock(world, k[0], k[1], k[2])
+	flickers.clear()
+	for n in race.rocks.size():
+		var k: Array = race.rocks[n]
+		var fire := Scenery.obstacle(world, map, k[0], k[1], k[2], n)
+		if fire:
+			flickers.append(fire)
 	drop_nodes.clear()
 	for it in race.drop_list:
 		drop_nodes.append(W.drop(world, W.at(it[0], it[1], 1.0 + it[2])))
+	Scenery.forks(world, map)
 	_finish_gate()
+	Scenery.cull(world)
 
 	otters.clear()
 	sprays.clear()
@@ -419,25 +446,43 @@ func _new_race() -> void:
 		flames.append(pair)
 		var trail := MeshInstance3D.new()
 		trail.mesh = ImmediateMesh.new()
-		trail.material_override = W.mat(Color(0.30, 0.62, 0.86, 0.55), true)
+		trail.material_override = W.mat(Maps.LIST[map]["trail"], true)
 		trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(trail)
 		trails.append(trail)
 		trail_points.append([])
 
-	sling = Node3D.new()
-	world.add_child(sling)
-	for s in [-1.0, 1.0]:
-		W.add(sling, W.cone(0.28, 0.22, 2.4), Color(0.55, 0.34, 0.20), W.at(0.0, s * 3.2, 1.2))
-	for s in [-1.0, 1.0]:
-		W.add(sling, W.box(1, 0.16, 0.16), Color(0.90, 0.68, 0.36))
 	paused = false
 	ended = false
+	counted = 0
 	ui.set_racers(race.racers.size(), race.local)
 	gear = Gear.new()
 	world.add_child(gear)
 	gear.setup(race, otters)
 	_sync(0.0)
+
+
+func _theme(map: int) -> void:
+	var th: Dictionary = Maps.LIST[map]
+	sky_ref.sky_top_color = th["sky_top"]
+	sky_ref.sky_horizon_color = th["sky"]
+	sky_ref.ground_horizon_color = th["sky"]
+	sky_ref.ground_bottom_color = th["fog"]
+	env_ref.fog_light_color = th["fog"]
+	env_ref.ambient_light_color = th["ambient"]
+	env_ref.ambient_light_energy = th["energy"]
+	sun_ref.light_color = th["sun"]
+	sun_ref.light_energy = th["sun_energy"]
+	var bit: SphereMesh = snow.mesh
+	bit.radius = th["bit_size"]
+	bit.height = th["bit_size"] * 2.0
+	bit.material = W.mat(th["bits"], true)
+	snow.visible = th["bit_size"] > 0.0
+	var fall: float = th["bit_speed"]
+	snow.direction = Vector3(0, signf(fall), 0)
+	snow.initial_velocity_min = absf(fall) * 0.7
+	snow.initial_velocity_max = absf(fall) * 1.3
+	snow.restart()
 
 
 func _finish_gate() -> void:
@@ -448,7 +493,7 @@ func _finish_gate() -> void:
 	for i in 24:
 		for j in 2:
 			W.add(world, W.box(1.0, 0.8, 0.2), Color.BLACK if (i + j) % 2 == 0 else Color.WHITE,
-					Vector3(-11.5 + i, y + 7.6 - j * 0.8, -d))
+					Vector3(-11.5 + i + Race.bend(d), y + 7.6 - j * 0.8, -d))
 
 
 func _fire() -> void:
@@ -481,26 +526,19 @@ func _unhandled_input(e: InputEvent) -> void:
 	var guest := mode == "tamu"
 	if e is InputEventScreenTouch:
 		if e.pressed:
-			drag = Vector2.ZERO
 			if race.flip():
 				_sfx("jump")
 				if guest:
 					net.send_input("salto", 0.0)
-		elif race.phase == Race.Phase.AIM:
-			if guest:
-				if race.pull >= 0.15 and not race.player.ready:
-					race.player.ready = true
-					net.send_input("lepas", race.pull)
-					_sfx("boost")
-			elif race.launch():
-				_sfx("boost")
-	elif e is InputEventScreenDrag:
-		drag += e.relative
-		var size := get_viewport().get_visible_rect().size
-		if race.phase == Race.Phase.AIM and not race.player.ready:
-			race.pull = clampf(drag.y / (size.y * 0.18), 0.0, 1.0)
 		elif race.phase == Race.Phase.RIDE:
-			race.steer(e.relative.x * 40.0 / size.x)
+			# jari diangkat: langsung lurus, tidak meneruskan belokan
+			race.player.target = race.player.x
+			if guest:
+				net.send_input("setir", race.player.target)
+	elif e is InputEventScreenDrag:
+		var size := get_viewport().get_visible_rect().size
+		if race.phase == Race.Phase.RIDE:
+			race.steer(e.relative.x * 22.0 / size.x)
 			if guest:
 				net.send_input("setir", race.player.target)
 
@@ -566,7 +604,7 @@ func _react_one(who: int, e: String) -> void:
 			ui.say("Salto keren!")
 		"fall":
 			_sfx("fall")
-			ui.say("Yah, kecebur!")
+			ui.say(Maps.LIST[Race.map_no]["fall"])
 		"dapat":
 			_sfx("drop")
 			ui.say("Dapat %s!" % Race.NAMES[race.player.item] if race.player.item > 0 else "Dapat senjata!")
@@ -586,11 +624,18 @@ func _react_one(who: int, e: String) -> void:
 			_sfx("win")
 
 
+func _gap_ahead(d: float) -> bool:
+	for g in Race.GAPS:
+		if d > g - 110.0 and d < g:
+			return true
+	return false
+
+
 func _texts() -> void:
 	var hint := ""
 	var me: RefCounted = race.player
 	if race.phase == Race.Phase.AIM:
-		hint = "Menunggu temanmu..." if me.ready else "Tarik ke bawah, lepas!"
+		hint = "Bersiap!\nGeser kiri-kanan untuk belok"
 	elif race.phase == Race.Phase.RIDE:
 		if mode != "" and me.finish > 0.0:
 			hint = "Kamu sudah finis!\nTunggu temanmu..."
@@ -598,8 +643,21 @@ func _texts() -> void:
 			hint = "Nyawamu habis.\nTunggu temanmu..."
 		elif me.air:
 			hint = "Ketuk! Salto!"
+		elif me.boost <= 0.0 and _gap_ahead(me.d):
+			hint = "JURANG di depan!\nNaik tanjakan lewat panah kuning!"
 		elif me.d < 120.0:
 			hint = "Geser kiri-kanan,\nkejar panah kuning!"
+	var number := 0
+	if playing and race.phase == Race.Phase.AIM:
+		number = clampi(ceili(race.count), 1, 3)
+	if number != counted:
+		ui.set_count(number)
+		if number > 0:
+			_sfx("pop")
+		elif playing and race.phase == Race.Phase.RIDE:
+			ui.say("Meluncur!")
+			_sfx("boost")
+		counted = number
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
 	ui.update_hud(me.lives, me.drops, race.position_now() if race.phase == Race.Phase.RIDE else 0, hint)
 
@@ -623,11 +681,6 @@ func _test_net(as_host: bool) -> void:
 		_connect_ip(found[0] if found[0] != "" else "127.0.0.1")
 		while not playing:
 			await get_tree().process_frame
-	race.player.pull = 1.0
-	if as_host:
-		race.launch()
-	else:
-		net.send_input("lepas", 1.0)
 	var steer_clock := 0.0
 	var shot := false
 	while not ended and playing:
@@ -658,13 +711,13 @@ func _sync(dt: float) -> void:
 		var r: RefCounted = race.racers[i]
 		var o: Dictionary = otters[i]
 		var root: Node3D = o["root"]
-		var back: float = 0.0
-		if race.phase == Race.Phase.AIM and r.human:
-			back = r.pull * 2.6
-		var pos := W.at(r.d - back, r.x, r.h)
+		var pos := W.at(r.d, r.x, r.h)
 		root.position = pos
 		root.rotation = Vector3(-atan(W.SLOPE) if not r.air else clampf(r.vy * 0.02, -0.25, 0.25),
-				clampf(-r.vx * 0.035, -0.45, 0.45), clampf(-r.vx * 0.02, -0.25, 0.25))
+				clampf(-r.vx * 0.035, -0.45, 0.45) - atan(Race.bend(r.d + 3.0) - Race.bend(r.d - 3.0)) / 1.0 * 0.17, clampf(-r.vx * 0.02, -0.25, 0.25))
+		var wobble: float = clampf(absf(r.knock) / 9.0, 0.0, 1.0) * sin(t * 24.0) * 0.16
+		root.rotation.z += clampf(-r.knock * 0.03, -0.3, 0.3)
+		o["spin"].scale = Vector3(1.0 - wobble, 1.0 + wobble, 1.0 - wobble)
 		o["spin"].rotation.x = r.flip / Race.FLIP_TIME * TAU if r.flip >= 0.0 else 0.0
 		var bubble: MeshInstance3D = o["bubble"]
 		bubble.visible = r.bubble > 0.0
@@ -689,21 +742,10 @@ func _sync(dt: float) -> void:
 		n.visible = not it[3] and absf(it[0] - p.d - 60.0) < 90.0
 		if n.visible:
 			n.rotation.y = t * 2.0
+	for i in flickers.size():
+		flickers[i].scale.y = 0.8 + 0.35 * absf(sin(t * 7.0 + i))
 	for hub in blades:
 		hub.rotation.z = t * 0.9
-
-	sling.visible = playing and race.phase == Race.Phase.AIM
-	if sling.visible:
-		var seat := W.at(-race.pull * 2.6 + 1.1, p.x, 0.8)
-		var mid: float = 0.0 if mode == "" else (-3.0 if race.local == 0 else 3.0)
-		for k in 2:
-			sling.get_child(k).position = W.at(0.0, mid + (-3.2 if k == 0 else 3.2), 1.2)
-		for i in 2:
-			var side := -1.0 if i == 0 else 1.0
-			var a := W.at(0.0, mid + side * 3.2, 2.0)
-			var rope: Node3D = sling.get_child(2 + i)
-			rope.position = (a + seat) * 0.5
-			rope.basis = Basis(Quaternion(Vector3.RIGHT, (seat - a).normalized())).scaled_local(Vector3(a.distance_to(seat), 1, 1))
 
 	# kamera mengikuti di belakang
 	var base: float = -p.d * W.SLOPE
@@ -713,11 +755,17 @@ func _sync(dt: float) -> void:
 		if p.d > g - 22.0 and p.d < g + Race.GAP_LEN + 8.0:
 			over_gap = 1.0
 	lift = lerpf(lift, over_gap, minf(1.0, dt * 3.0))
-	cam.position = Vector3(p.x * 0.9, base + 5.6 + p.h * 0.7 + lift * 4.0, -p.d + 8.8 + fast)
-	cam.look_at(Vector3(p.x * 0.96, base + 0.9 + p.h * 0.6 - lift * 4.0, -p.d - 9.0))
-	cam.fov = lerpf(cam.fov, 66.0 + fast * 12.0, minf(1.0, dt * 4.0))
+	var px: float = p.x + Race.bend(p.d)
+	cam_x = lerpf(cam_x, px, 1.0 - exp(-2.5 * dt))
+	cam_x = clampf(cam_x, px - 2.6, px + 2.6)    # jangan sampai keluar layar
+	cam_h = lerpf(cam_h, p.h, 1.0 - exp(-4.0 * dt))
+	cam.position = Vector3(cam_x, base + 6.8 + cam_h * 0.7 + lift * 4.0, -p.d + 11.6 + fast * 0.6)
+	cam.look_at(Vector3(cam_x + (Race.bend(p.d + 16.0) - Race.bend(p.d)) * 0.7, base + 0.9 + cam_h * 0.6 - lift * 4.0, -p.d - 9.0))
+	cam.fov = lerpf(cam.fov, 63.0 + fast * 6.0, minf(1.0, dt * 4.0))
 	snow.position = cam.position + Vector3(0, 6, -16)
 	if not playing:
+		cam_x = p.x + Race.bend(p.d)
+		cam_h = 0.0
 		var seat := W.at(0.0, 0.0)
 		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 3.1, 7.4)
 		cam.look_at(seat + Vector3(0, 0.5, 0))
@@ -771,20 +819,11 @@ func _shots() -> void:
 	_save("shot_2.png")
 	_start()
 	await _frames(20)
-	var mid := Vector2(get_window().size) * 0.5
-	var down := InputEventScreenTouch.new()
-	down.pressed = true
-	down.position = mid
-	Input.parse_input_event(down)
-	var move := InputEventScreenDrag.new()
-	move.position = mid + Vector2(0, 300)
-	move.relative = Vector2(0, 300)
-	Input.parse_input_event(move)
-	var up := InputEventScreenTouch.new()
-	up.position = mid + Vector2(0, 300)
-	Input.parse_input_event(up)
-	await _frames(3)
-	print("SENTUH fase=%d kecepatan=%.0f" % [race.phase, race.player.speed])
+	await get_tree().create_timer(0.3).timeout
+	_save("shot_hitung.png")
+	while race.phase == Race.Phase.AIM:
+		await get_tree().process_frame
+	print("MULAI fase=%d kecepatan=%.0f" % [race.phase, race.player.speed])
 	while race.player.d < 243.0 and race.phase == Race.Phase.RIDE:
 		race.lives = 3
 		await get_tree().process_frame
@@ -805,6 +844,15 @@ func _shots() -> void:
 	await get_tree().create_timer(0.6).timeout
 	_save("shot_4.png")
 	_pause(false)
+	for n in 2:
+		race.player.ink = 0.0
+		_sync(0.016)
+		race.player.ink = 4.0
+		_sync(0.016)
+		await get_tree().create_timer(0.3).timeout
+		_save("tinta%d.png" % n)
+	race.player.ink = 0.0
+	race.player.d = Race.LENGTH - 5.0
 	while race.phase == Race.Phase.RIDE:
 		race.lives = 3
 		race.step(1.0 / 30.0)
@@ -822,6 +870,23 @@ func _shots() -> void:
 	ui.add_room("192.168.1.5")
 	await get_tree().create_timer(0.5).timeout
 	_save("shot_8.png")
+	for m in Maps.LIST.size():
+		data.map = m
+		_menu()
+		_start()
+		race.go()
+		var spot := 0
+		for ahead in [-16.0, 30.0]:
+			paused = true
+			race.player.d = Race.forks[0][0] + ahead
+			race.player.x = 8.0
+			race.player.target = 8.0
+			_sync(3.0)
+			_sync(3.0)
+			await get_tree().create_timer(0.4).timeout
+			_save("peta%d_%d.png" % [m, spot])
+			spot += 1
+		paused = false
 	get_tree().quit()
 
 

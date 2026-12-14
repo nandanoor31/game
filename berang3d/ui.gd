@@ -2,6 +2,7 @@ extends CanvasLayer
 ## Semua tampilan: pembuka, menu, toko, pengaturan, layar main, hasil.
 
 signal play
+signal map_step(step: int)
 signal replay
 signal to_menu
 signal pause(on: bool)
@@ -15,8 +16,9 @@ signal start_match(bots: int)
 const Art := preload("res://art.gd")
 const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
+const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 1
+const BUILD := 2
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -37,6 +39,8 @@ var hearts: HBoxContainer
 var lbl_drops: Label
 var lbl_rank: Label
 var lbl_hint: Label
+var lbl_count: Label
+var map_labels: Array = []
 var lbl_pop: Label
 var pop_tween: Tween
 var bar_marks: Array = []
@@ -58,6 +62,7 @@ var weapon_icon: Control
 var weapon_name: Label
 var weapon_now := 0
 var ink: Control
+var ink_left := 0.0
 
 
 func setup(data: RefCounted) -> void:
@@ -286,7 +291,7 @@ func _menu() -> void:
 	_space(v)
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
 	btn_update.pressed.connect(func(): OS.shell_open(update_url))
-	_text(v, "Level 1  •  Lembah Salju", 40, Color.WHITE, NAVY, 700)
+	_map_picker(v, Color.WHITE, NAVY)
 	menu_best = _text(v, "", 30)
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
@@ -298,6 +303,25 @@ func _menu() -> void:
 	duo.pressed.connect(func(): show_together(""))
 	var shop := _button(v, "Toko", BLUE, 38, 104)
 	shop.pressed.connect(func(): show_page("shop"))
+
+
+func _map_picker(parent: Node, color: Color, outline: Color) -> void:
+	var row := _row(parent, 12)
+	var back := _button(row, "<", BLUE, 40, 90)
+	back.custom_minimum_size.x = 96
+	var name_ := _text(row, "", 40, color, outline, 700)
+	name_.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var next := _button(row, ">", BLUE, 40, 90)
+	next.custom_minimum_size.x = 96
+	back.pressed.connect(func(): map_step.emit(-1))
+	next.pressed.connect(func(): map_step.emit(1))
+	map_labels.append(name_)
+	show_map()
+
+
+func show_map() -> void:
+	for l in map_labels:
+		l.text = Maps.LIST[save.map]["name"]
 
 
 func _shop() -> void:
@@ -366,7 +390,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page("menu"))
 	_space(v)
-	_text(v, "Versi 0.1.0", 24)
+	_text(v, "Versi 0.2.0", 24)
 
 
 func _hud() -> void:
@@ -391,6 +415,10 @@ func _hud() -> void:
 	lbl_pop = _text(page, "", 72, Color(1.0, 0.89, 0.2), NAVY, 700)
 	lbl_pop.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	lbl_pop.visible = false
+
+	lbl_count = _text(page, "", 300, Color(1.0, 0.89, 0.2), NAVY, 700)
+	lbl_count.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	lbl_count.visible = false
 
 	ink = Art.make("ink", 720)
 	ink.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -443,6 +471,10 @@ func set_racers(count: int, mine: int) -> void:
 
 
 func set_weapon(item: int, ink_time: float) -> void:
+	if ink_time > ink_left + 0.5:    # baru kena: bentuk cipratan baru
+		ink.splash_seed = randi()
+		ink.queue_redraw()
+	ink_left = ink_time
 	ink.visible = ink_time > 0.0
 	ink.modulate.a = clampf(ink_time, 0.0, 1.0)
 	weapon.visible = item > 0
@@ -472,6 +504,18 @@ func update_hud(lives: int, drops: int, rank: int, hint: String) -> void:
 		lbl_rank.text = r
 	if lbl_hint.text != hint:
 		lbl_hint.text = hint
+
+
+func set_count(number: int) -> void:
+	lbl_count.visible = number > 0
+	if number == 0:
+		return
+	lbl_count.text = str(number)
+	var size := get_viewport().get_visible_rect().size
+	lbl_count.position.y = size.y * 0.22
+	lbl_count.pivot_offset = Vector2(size.x * 0.5, lbl_count.size.y * 0.5)
+	lbl_count.scale = Vector2(1.6, 1.6)
+	create_tween().tween_property(lbl_count, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK)
 
 
 func say(text: String) -> void:
@@ -582,6 +626,7 @@ func _host() -> void:
 	var card := _page_card("host", "Ruang Kamu")
 	host_status = _note(card, "", 36)
 	host_info = _note(card, "", 26)
+	_map_picker(card, NAVY, Color(0, 0, 0, 0))
 	_note(card, "Lawan komputer", 32)
 	var row := _row(card, 12)
 	for n in 4:
