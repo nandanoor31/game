@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 5
+const BUILD := 6
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -37,13 +37,15 @@ var apk_siap := false
 var menu_coins: Label
 var menu_best: Label
 var shop_coins: Label
-var shop_list: VBoxContainer
+var shop_list: GridContainer
 var shop_tab := 0
 var shop_tabs: Array = []
 var toggles := {}
-var hearts: HBoxContainer
 var lbl_drops: Label
 var lbl_rank: Label
+var lbl_status: Label
+var tide: TextureRect
+var wind: Control
 var lbl_hint: Label
 var lbl_count: Label
 var map_labels: Array = []
@@ -105,6 +107,12 @@ func setup(data: RefCounted) -> void:
 	_check_update()
 
 
+## Keterangan singkat mode yang dipilih.
+func _show_best() -> void:
+	menu_best.text = ["Rekor tetesan: %d" % save.best, "Pegang mahkota paling lama",
+			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best][save.kind]
+
+
 func show_page(name: String) -> void:
 	if name == "settings" and current in ["menu", "pause"]:
 		settings_from = current
@@ -115,7 +123,7 @@ func show_page(name: String) -> void:
 		pages[k].visible = k == name or (k == "hud" and name in ["pause", "result"])
 	if name == "menu":
 		menu_coins.text = str(save.coins)
-		menu_best.text = "Rekor tetesan: %d" % save.best
+		_show_best()
 		btn_update.visible = update_url != ""
 	elif name == "shop":
 		_fill_shop()
@@ -309,9 +317,17 @@ func _menu() -> void:
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
 	btn_update.pressed.connect(_unduh_atau_pasang)
 	_map_picker(v, Color.WHITE, NAVY)
-	_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY)
-	_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)
-	menu_best = _text(v, "", 30)
+	var rows := [_stepper(v, "kind", "Mode", 0, 3, Color(1.0, 0.89, 0.2), NAVY),
+			_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY),
+			_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)]
+	for row in rows:
+		for c in row.get_children():
+			if c is Button:
+				c.custom_minimum_size.y = 70
+	menu_best = _text(v, "", 28)
+	for c in rows[0].get_children():
+		if c is Button:
+			c.pressed.connect(func(): _show_best.call_deferred())
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
 	go.resized.connect(func(): go.pivot_offset = go.size * 0.5)
@@ -348,24 +364,26 @@ func show_map() -> void:
 
 func _shop() -> void:
 	var page: Control = pages["shop"]
-	_dim(page, 0.45)
+	_dim(page, 0.0)
 	var v := _column(page)
 	var top := _row(v)
 	_text(top, "Toko", 68, Color(1.0, 0.86, 0.2), NAVY, 700)
 	_space(top)
 	shop_coins = _chip(top, "coin", "0")
+	_space(v)
 	var tabs := _row(v, 10)
-	for n in 4:
-		var b := _button(tabs, ["Bantuan", "Warna", "Topi", "Ban"][n], BLUE, 28, 84)
+	for n in 3:
+		var b := _button(tabs, ["Bantuan", "Warna", "Topi"][n], BLUE, 28, 84)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
 			shop_tab = n
 			_fill_shop())
 		shop_tabs.append(b)
-	shop_list = VBoxContainer.new()
-	shop_list.add_theme_constant_override("separation", 14)
+	shop_list = GridContainer.new()
+	shop_list.columns = 2
+	shop_list.add_theme_constant_override("h_separation", 12)
+	shop_list.add_theme_constant_override("v_separation", 12)
 	v.add_child(shop_list)
-	_space(v)
 	var back := _button(v, "Kembali", BLUE)
 	back.pressed.connect(func(): show_page("menu"))
 
@@ -379,23 +397,26 @@ func _fill_shop() -> void:
 	for c in shop_list.get_children():
 		shop_list.remove_child(c)
 		c.queue_free()
-	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"], ["ban"]][shop_tab]
+	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"]][shop_tab]
 	for it in Save.ITEMS:
 		if not it[1] in groups:
 			continue
-		var h := _row(_card(shop_list))
-		var info := VBoxContainer.new()
-		info.add_theme_constant_override("separation", 2)
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		h.add_child(info)
-		var title := _text(info, it[2], 32, NAVY, Color(0, 0, 0, 0), 700)
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var p := PanelContainer.new()
+		var skin := _box(Color(0.97, 0.99, 1.0, 0.94), 28)
+		skin.set_content_margin_all(12)
+		p.add_theme_stylebox_override("panel", skin)
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		shop_list.add_child(p)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		p.add_child(box)
+		_text(box, it[2], 27, NAVY, Color(0, 0, 0, 0), 700)
 		var note: String = it[3]
 		if it[1] == "sekali":
 			note += " (punya %d)" % int(save.stock.get(it[0], 0))
-		var desc := _text(info, note, 22, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
-		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var desc := _text(box, note, 19, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.custom_minimum_size = Vector2(10, 50)
 		var id: String = it[0]
 		var have: bool = it[1] != "sekali" and save.owned.has(id)
 		var label := "%d koin" % it[4]
@@ -407,8 +428,7 @@ func _fill_shop() -> void:
 			var on: bool = save.look[it[1]] == id
 			label = "Dipakai" if on else "Pakai"
 			color = GREEN if on else BLUE
-		var b := _button(h, label, color, 28, 82)
-		b.custom_minimum_size.x = 176
+		var b := _button(box, label, color, 27, 66)
 		b.disabled = (have and it[1] == "alat") or (not have and save.coins < it[4])
 		b.pressed.connect(func():
 			if save.owned.has(id) and save.item(id)[1] != "sekali":
@@ -462,7 +482,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.5.0", 24)
+	_text(v, "Versi 0.6.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -485,6 +505,8 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 			word = ["Sangat lambat", "Lambat", "Sedang", "Cepat", "Sangat cepat"][v - 1]
 		elif key == "level":
 			word = ["Mudah", "Sedang", "Sulit"][v]
+		elif key == "kind":
+			word = ["Klasik", "Mahkota", "Gugur", "Ombak"][v]
 		elif key == "assist":
 			word = ["Mati", "Sebagian", "Penuh"][v]
 		shown.text = "%s: %s" % [label, word]
@@ -506,7 +528,6 @@ func _hud() -> void:
 	var left := VBoxContainer.new()
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(left)
-	hearts = _row(left, 6)
 	lbl_drops = _chip(left, "drop", "0")
 	_space(top)
 	lbl_rank = _text(top, "", 64, Color(1.0, 0.86, 0.2), NAVY, 700)
@@ -515,8 +536,31 @@ func _hud() -> void:
 	stop.custom_minimum_size.x = 100
 	stop.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	stop.pressed.connect(func(): pause.emit(true))
+	lbl_status = _text(v, "", 34, Color.WHITE, NAVY, 700)
 	_space(v)
 	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
+	# air naik dari bawah layar saat ombak sudah dekat
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.05, 0.45, 0.95, 0.0))
+	fade.set_color(1, Color(0.05, 0.45, 0.95, 0.85))
+	var paint := GradientTexture2D.new()
+	paint.gradient = fade
+	paint.fill_from = Vector2(0, 0)
+	paint.fill_to = Vector2(0, 1)
+	tide = TextureRect.new()
+	tide.texture = paint
+	tide.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tide.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	tide.offset_top = -420
+	tide.modulate.a = 0.0
+	page.add_child(tide)
+	wind = Control.new()
+	wind.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wind.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wind.visible = false
+	wind.draw.connect(_draw_wind)
+	page.add_child(wind)
 	stick_ring = _dot(page, 120, Color(1, 1, 1, 0.3))
 	stick_knob = _dot(page, 76, Color(0.13, 0.55, 0.92, 0.8))
 	btn_flip = _button(page, "", ORANGE, 38, 180)
@@ -706,16 +750,32 @@ func weapon_hit(pos: Vector2) -> bool:
 	return weapon.visible and weapon.get_global_rect().grow(20).has_point(pos)
 
 
-func update_hud(lives: int, drops: int, rank: int, hint: String) -> void:
-	while hearts.get_child_count() < lives:
-		hearts.add_child(Art.make("heart", 52))
-	for i in hearts.get_child_count():
-		hearts.get_child(i).visible = i < lives
+## Efek turbo: garis angin melesat dari tengah ke pinggir layar.
+func _draw_wind() -> void:
+	var mid := wind.size * Vector2(0.5, 0.55)
+	for i in 38:
+		var a := randf() * TAU
+		var from := Vector2(cos(a) * wind.size.x * 0.55, sin(a) * wind.size.y * 0.45) * randf_range(0.75, 1.05)
+		wind.draw_line(mid + from, mid + from * randf_range(1.18, 1.45), Color(1, 1, 1, randf_range(0.35, 0.8)), randf_range(3.0, 8.0), true)
+
+
+func set_turbo(on: bool) -> void:
+	wind.visible = on
+	if on:
+		wind.queue_redraw()
+
+
+func set_status(text: String, near: float) -> void:
+	if lbl_status.text != text:
+		lbl_status.text = text
+	tide.modulate.a = near
+
+
+func update_hud(drops: int, rank: String, hint: String) -> void:
 	if lbl_drops.text != str(drops):
 		lbl_drops.text = str(drops)
-	var r := "#%d" % rank if rank > 0 else ""
-	if lbl_rank.text != r:
-		lbl_rank.text = r
+	if lbl_rank.text != rank:
+		lbl_rank.text = rank
 	if lbl_hint.text != hint:
 		lbl_hint.text = hint
 

@@ -126,6 +126,25 @@ func _draw() -> void:
 			_circle(m, s * 0.3, Color(0.1, 0.06, 0.2))
 			for k in 6:
 				_circle(m + Vector2.from_angle(k * 1.05) * s * 0.34, s * 0.11, Color(0.1, 0.06, 0.2))
+		"w10":
+			var ice := Color(0.62, 0.9, 1.0)
+			for k in 3:
+				var v := Vector2.from_angle(k * PI / 3.0) * s * 0.42
+				draw_line(m - v, m + v, ice, s * 0.11, true)
+				for e in [-1.0, 1.0]:
+					_circle(m + v * e, s * 0.08, Color.WHITE)
+			_circle(m, s * 0.13, Color.WHITE)
+		"w11":
+			for e in [1.0, -1.0]:
+				var y: float = -e * s * 0.19
+				draw_line(m + Vector2(-e * s * 0.34, y), m + Vector2(e * s * 0.16, y), Color.WHITE, s * 0.14, true)
+				draw_colored_polygon(PackedVector2Array([m + Vector2(e * s * 0.46, y), m + Vector2(e * s * 0.12, y - s * 0.2),
+						m + Vector2(e * s * 0.12, y + s * 0.2)]), Color.WHITE)
+		"w12":
+			var gold := Color(1.0, 0.82, 0.12)
+			draw_colored_polygon(PackedVector2Array([m + Vector2(0, -s * 0.48), m + Vector2(s * 0.42, -s * 0.02),
+					m + Vector2(s * 0.18, -s * 0.02), m + Vector2(s * 0.18, s * 0.46), m + Vector2(-s * 0.18, s * 0.46),
+					m + Vector2(-s * 0.18, -s * 0.02), m + Vector2(-s * 0.42, -s * 0.02)]), gold)
 		_:
 			_logo(m, s)
 

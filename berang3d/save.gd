@@ -5,9 +5,8 @@ const PATH := "user://simpanan.json"
 # [kode, kelompok, nama, keterangan, harga]
 # kelompok: alat = sekali beli, sekali = habis dipakai, warna/topi/ban = tampilan
 const ITEMS := [
-	["nyawa", "alat", "Nyawa Cadangan", "Mulai dengan 6 nyawa", 300],
 	["magnet", "alat", "Magnet Air", "Tetesan lebih gampang kesedot", 220],
-	["gelembung", "alat", "Gelembung Awal", "Start sudah pakai pelindung", 160],
+	["gelembung", "alat", "Gelembung Awal", "Tabrakan pertama tidak bikin pelan", 160],
 	["s_perisai", "sekali", "Perisai Start", "Kebal 8 detik di awal", 40],
 	["s_turbo", "sekali", "Turbo Start", "Langsung ngebut saat mulai", 50],
 	["s_senjata", "sekali", "Senjata Start", "Mulai sudah pegang senjata", 60],
@@ -19,10 +18,6 @@ const ITEMS := [
 	["topi_jerami", "topi", "Topi Jerami", "Santai di sungai", 250],
 	["topi_santa", "topi", "Topi Santa", "Cocok di salju", 350],
 	["mahkota", "topi", "Mahkota", "Raja perosotan", 1200],
-	["ban_emas", "ban", "Ban Emas", "Biar paling kece", 100],
-	["ban_semangka", "ban", "Ban Semangka", "Segar", 250],
-	["ban_donat", "ban", "Ban Donat", "Manis bertabur", 400],
-	["ban_pelangi", "ban", "Ban Pelangi", "Warna-warni", 700],
 ]
 
 var coins := 0
@@ -42,6 +37,8 @@ var sens_btn := 3      # 1..5, untuk tombol panah
 var cam_dist := 3      # 1..5
 var cam_follow := 3    # 1..5
 var level := 1         # tingkat musuh: 0 mudah, 1 sedang, 2 sulit
+var kind := 0          # mode balapan
+var flood_best := 0    # rekor meter di mode Dikejar Ombak
 var bots := 3          # lawan komputer saat main sendiri
 
 
@@ -55,6 +52,13 @@ func load_file() -> void:
 	best = int(d.get("best", 0))
 	races = int(d.get("races", 0))
 	owned = d.get("owned", {})
+	if owned.has("nyawa"):     # nyawa sudah dihapus: koinnya dikembalikan (tersimpan saat data ditulis)
+		owned.erase("nyawa")
+		coins += 300
+	for ban in {"ban_emas": 100, "ban_semangka": 250, "ban_donat": 400, "ban_pelangi": 700}.keys():
+		if owned.has(ban):     # ban sudah dihapus: koinnya dikembalikan
+			owned.erase(ban)
+			coins += {"ban_emas": 100, "ban_semangka": 250, "ban_donat": 400, "ban_pelangi": 700}[ban]
 	stock = d.get("stock", {})
 	var saved: Dictionary = d.get("look", {"ban": "ban_emas" if owned.has("ban_emas") else ""})
 	for k in look:
@@ -71,6 +75,8 @@ func load_file() -> void:
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
 	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
+	kind = clampi(int(d.get("kind", 0)), 0, 3)
+	flood_best = int(d.get("flood_best", 0))
 
 
 func write_file() -> void:
@@ -79,7 +85,7 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "flood_best": flood_best}))
 
 
 func item(id: String) -> Array:

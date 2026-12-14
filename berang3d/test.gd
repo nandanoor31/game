@@ -59,7 +59,7 @@ func jump(map: int, with_arrow: bool) -> int:
 	r.player.target = r.player.x
 	for n in 200:
 		r.step(1.0 / 60.0)
-	return r.lives
+	return 5 - r.player.bumps
 
 
 func _init() -> void:
@@ -69,7 +69,7 @@ func _init() -> void:
 		for n in 60 * 200:
 			idle.step(1.0 / 60.0)
 			idle.events.clear()
-		check(idle.player.lives < 5, "peta %d: diam saja tidak bisa lolos begitu saja (nyawa %d, cabang %d)" % [m, idle.player.lives, Race.forks.size()])
+		check(idle.player.bumps > 0, "peta %d: diam saja tidak bisa lolos begitu saja (tabrakan %d, cabang %d)" % [m, idle.player.bumps, Race.forks.size()])
 	var bad := 0
 	for seed_ in 40:
 		Race.layout = seed_ + 100
@@ -83,11 +83,11 @@ func _init() -> void:
 		check(jump(m, true) == 5, "peta %d: dengan panah kuning lolos" % m)
 	for m in 5:
 		var run := play(true, m)
-		check(run.phase == Race.Phase.DONE, "peta %d bisa ditamatkan (nyawa %d, %.0f detik)" % [m, run.lives, run.time])
+		check(run.phase == Race.Phase.DONE, "peta %d bisa ditamatkan (tabrakan %d, %.0f detik)" % [m, run.player.bumps, run.time])
 	var good := play(true)
-	check(good.phase == Race.Phase.DONE, "pemain yang mengejar panah kuning tamat (nyawa %d, posisi %d, %.0f detik, tetesan %d)" % [good.lives, good.rank, good.time, good.drops])
+	check(good.phase == Race.Phase.DONE, "pemain yang mengejar panah kuning tamat (tabrakan %d, posisi %d, %.0f detik, tetesan %d)" % [good.player.bumps, good.rank, good.time, good.drops])
 	var lazy := play(false)
-	check(lazy.lives < 5, "tanpa mengejar panah, ada risiko (nyawa %d)" % lazy.lives)
+	check(lazy.player.bumps > 0, "tanpa mengejar panah, ada risiko (tabrakan %d)" % lazy.player.bumps)
 
 	var edge := Race.new(1, 0, 0, 1)
 	edge.go()
@@ -97,7 +97,7 @@ func _init() -> void:
 	edge.player.target = 13.0
 	for n in 60 * 8:
 		edge.step(1.0 / 60.0)
-	check(edge.player.lives == 5, "menempel di pinggir tidak mengurangi nyawa (nyawa %d)" % edge.player.lives)
+	check(edge.player.bumps == 0, "menempel di pinggir tidak dihitung tabrakan (tabrakan %d)" % edge.player.bumps)
 	var line := Race.new(1, 0, 0, 0)
 	line.go()
 	line.rocks = []
@@ -151,7 +151,6 @@ func _init() -> void:
 		race_.go()
 		for n in 60 * 200:
 			race_.player.d = minf(race_.player.d, Race.LENGTH - 20.0)
-			race_.player.lives = 5
 			race_.step(1.0 / 60.0)
 			if race_.racers.slice(1).any(func(b): return b.finish > 0.0):
 				break
@@ -191,6 +190,50 @@ func _init() -> void:
 		acro.step(1.0 / 60.0)
 	check(acro.player.speed >= 40.0 and acro.player.boost > 0.0, "salto berhasil dapat turbo (laju %.0f)" % acro.player.speed)
 
+	var soft := Race.new(1, 0, 0, 0)
+	soft.go()
+	soft.player.speed = 30.0
+	soft.player.bubble = 1.0
+	soft._crash(0, 1.0)
+	check(soft.player.speed == 30.0 and soft.player.bubble == 0.0, "gelembung pecah, laju tidak turun")
+	soft.player.safe = 0.0
+	soft._crash(0, 1.0)
+	check(soft.player.speed < 20.0 and not soft.player.stopped(), "tanpa gelembung jadi pelan, tapi tetap lanjut (tidak ada nyawa)")
+
+	for kind_ in [1, 2, 3]:
+		for m in 5:
+			var g := Race.new(1, 3, 0, m, kind_)
+			g.go()
+			var t := 0.0
+			while g.phase == Race.Phase.RIDE and t < 400.0:
+				for b in g.boosts:
+					if b[0] - g.player.d > 0.0 and b[0] - g.player.d < 45.0:
+						g.player.target = b[1]
+				g.step(1.0 / 60.0)
+				g.events.clear()
+				t += 1.0 / 60.0
+			var info := "%.0f detik, urutan %d, jarak %.0f" % [g.time, g.rank, g.player.d]
+			if kind_ == 1:
+				var total := 0.0
+				for o in g.racers:
+					total += o.held
+				check(g.phase == Race.Phase.DONE and total > 30.0, "mahkota peta %d selesai, total dipegang %.0f detik (%s)" % [m, total, info])
+			elif kind_ == 2:
+				var gone: int = g.racers.filter(func(o): return o.out).size()
+				check(g.phase == Race.Phase.DONE and gone >= 1, "gugur peta %d selesai, tersingkir %d (%s)" % [m, gone, info])
+			else:
+				check(g.phase == Race.Phase.DONE and g.player.out and g.player.d < Race.LENGTH and g.time > 30.0, "ombak peta %d: akhirnya tersusul (%s)" % [m, info])
+	var king := Race.new(1, 1, 0, 0, 1)
+	king.go()
+	king._take_crown(0)
+	king.player.speed = 30.0
+	king._hit(0, "petir")
+	check(king.crown == -1 and king.crown_d > king.player.d, "kena serangan: mahkota terlempar ke depan")
+	var guest := Race.new(1, 1, 0, 0, 1)
+	guest.unpack(king.pack())
+	check(guest.crown == king.crown and absf(guest.crown_d - king.crown_d) < 0.1, "keadaan mahkota ikut terkirim ke HP tamu")
+	Race.new()
+
 	var r := Race.new()
 	r.phase = Race.Phase.RIDE
 	r.player.speed = 40.0
@@ -228,10 +271,26 @@ func _init() -> void:
 	me.item = Race.Item.PETIR
 	w.use(0)
 	check(foe.stun == 0.0, "perisai menahan petir")
-	for k in range(1, 10):
+	foe.shield = 0.0
+	foe.stun = 0.0
+	foe.d = me.d + 10.0
+	me.item = Race.Item.BEKU
+	w.use(0)
+	check(foe.frozen > 0.0 and foe.speed < 15.0, "es beku membekukan lawan di depan")
+	var was: float = foe.d
+	var mine_d: float = me.d
+	foe.shield = 0.0
+	me.item = Race.Item.TUKAR
+	w.use(0)
+	check(absf(me.d - was) < 0.1 and absf(foe.d - mine_d) < 0.1, "tukar tempat dengan lawan di depan")
+	me.item = Race.Item.RAKSASA
+	w.use(0)
+	w._hit(0, "petir")
+	check(me.giant > 0.0 and me.stun == 0.0, "jadi raksasa: kebal serangan")
+	for k in range(1, 13):
 		me.item = k
 		w.use(0)
-	check(me.item == 0, "semua 9 senjata bisa dipakai")
+	check(me.item == 0, "semua 12 senjata bisa dipakai")
 
 	var two := Race.new(2, 1, 1)
 	two.phase = Race.Phase.RIDE

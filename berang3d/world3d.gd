@@ -285,81 +285,87 @@ static func drop(parent: Node3D, pos: Vector3) -> Node3D:
 	return n
 
 
+static func _node(parent: Node3D, pos := Vector3.ZERO) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	parent.add_child(n)
+	return n
+
+
+## Berang-berang dengan sendi: badan, leher, tangan, kaki, ekor, semua terpisah.
+## Semua bagian di dalam "fig" dan "face" memakai koordinat badan biasa.
 static func otter(parent: Node3D, fur: Color, sled: Color) -> Dictionary:
-	var root := Node3D.new()
-	parent.add_child(root)
-	var spin := Node3D.new()      # untuk salto
-	spin.position.y = 0.8
-	root.add_child(spin)
-	var body := Node3D.new()
-	body.position.y = -0.8
-	spin.add_child(body)
+	var root := _node(parent)
+	var spin := _node(root, Vector3(0, 0.8, 0))      # untuk salto
+	var body := _node(spin, Vector3(0, -0.8, 0))
 	var dark := fur.darkened(0.35)
 	var belly := Color(0.93, 0.80, 0.62)
-	var tube := TorusMesh.new()
-	tube.inner_radius = 0.55
-	tube.outer_radius = 1.15
-	tube.rings = 24
-	tube.ring_segments = 10
-	add(body, tube, sled, Vector3(0, 0.32, 0))
-	add(body, ball(0.62), fur, Vector3(0, 0.95, 0), Vector3(1.0, 1.15, 0.95))
-	add(body, ball(0.5), fur, Vector3(0, 1.85, -0.15))
-	add(body, ball(0.3), belly, Vector3(0, 1.72, -0.52))
-	add(body, ball(0.09, 8), Color(0.1, 0.07, 0.06), Vector3(0, 1.8, -0.8))
+	var hip := _node(body, Vector3(0, 0.95, 0))
+	var fig := _node(hip, Vector3(0, -0.95, 0))
+	add(fig, ball(0.62), fur, Vector3(0, 0.95, 0), Vector3(1.0, 1.15, 0.95))
+	add(fig, ball(0.45), belly, Vector3(0, 0.92, -0.24), Vector3(0.95, 1.2, 0.85))
+	var neck := _node(fig, Vector3(0, 1.55, -0.1))
+	var face := _node(neck, Vector3(0, -1.55, 0.1))
+	add(face, ball(0.5), fur, Vector3(0, 1.85, -0.15))
+	add(face, ball(0.3), belly, Vector3(0, 1.72, -0.52))
+	add(face, ball(0.09, 8), Color(0.1, 0.07, 0.06), Vector3(0, 1.8, -0.8))
+	var arms: Array = []
+	var legs: Array = []
 	for s in [-1.0, 1.0]:
-		add(body, ball(0.13, 10), Color.WHITE, Vector3(s * 0.19, 1.98, -0.56))
-		add(body, ball(0.08, 8), Color(0.08, 0.05, 0.05), Vector3(s * 0.19, 1.98, -0.66))
-		add(body, ball(0.16, 10), dark, Vector3(s * 0.34, 2.28, -0.1))
-		add(body, ball(0.08, 8), belly, Vector3(s * 0.34, 2.28, 0.03))
-		add(body, ball(0.2, 10), dark, Vector3(s * 0.6, 1.0, -0.15), Vector3(1, 1.8, 1))
-		add(body, ball(0.22, 10), dark, Vector3(s * 0.42, 0.6, -0.75), Vector3(1, 0.6, 1.5))
-	add(body, ball(0.3, 10), dark, Vector3(0, 0.62, 0.95), Vector3(0.9, 0.45, 2.3), Vector3(0.25, 0, 0))
+		add(face, ball(0.13, 10), Color.WHITE, Vector3(s * 0.19, 1.98, -0.56))
+		add(face, ball(0.08, 8), Color(0.08, 0.05, 0.05), Vector3(s * 0.19, 1.98, -0.66))
+		add(face, ball(0.16, 10), dark, Vector3(s * 0.34, 2.28, -0.1))
+		add(face, ball(0.08, 8), belly, Vector3(s * 0.34, 2.28, 0.03))
+		var arm := _node(fig, Vector3(s * 0.54, 1.3, -0.05))
+		add(arm, ball(0.2, 10), dark, Vector3(s * 0.08, -0.32, -0.04), Vector3(1, 1.9, 1))
+		arms.append(arm)
+		var leg := _node(fig, Vector3(s * 0.3, 0.55, 0.0))
+		add(leg, ball(0.21, 10), dark, Vector3(0, -0.38, 0), Vector3(1, 2.0, 1))
+		add(leg, ball(0.22, 10), dark, Vector3(0, -0.82, -0.14), Vector3(1.05, 0.6, 1.5))
+		legs.append(leg)
+	var tail := _node(fig, Vector3(0, 0.6, 0.35))
+	add(tail, ball(0.3, 10), dark, Vector3(0, 0.0, 0.6), Vector3(0.9, 0.45, 2.3), Vector3(0.2, 0, 0))
 	var scarf := TorusMesh.new()
 	scarf.inner_radius = 0.3
 	scarf.outer_radius = 0.55
-	add(body, scarf, sled.lightened(0.15), Vector3(0, 1.48, -0.08))
+	add(fig, scarf, sled.lightened(0.15), Vector3(0, 1.48, -0.08))
 	var bubble := add(body, ball(1.0), Color(0.4, 0.85, 1.0, 0.38), Vector3(0, 1.15, 0.75))
 	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bubble.visible = false
-	return {"root": root, "spin": spin, "bubble": bubble}
+	var o := {"root": root, "spin": spin, "bubble": bubble, "face": face,
+			"hip": hip, "neck": neck, "arms": arms, "legs": legs, "tail": tail, "lie": 0.0, "step": 0.0}
+	pose(o, 0, 0.0, 1.0)
+	return o
 
+
+## Gaya: 0 berdiri, 1 jalan, 2 lari, 3 meluncur pakai perut.
+static func pose(o: Dictionary, gait: int, speed: float, dt: float) -> void:
+	var lie: float = lerpf(o["lie"], 1.0 if gait == 3 else 0.0, minf(1.0, dt * 9.0))
+	o["lie"] = lie
+	var swing: float = [0.0, 0.65, 1.05, 0.0][gait]
+	if gait == 1 or gait == 2:
+		o["step"] += dt * clampf(speed * (0.75 if gait == 1 else 0.6), 6.0, 17.0)
+	var w: float = sin(o["step"]) * swing * (1.0 - lie)
+	var lean: float = [0.0, -0.12, -0.38, 0.0][gait]
+	var bob: float = absf(cos(o["step"])) * swing * 0.12
+	var hip: Node3D = o["hip"]
+	hip.position = Vector3(0, lerpf(1.42 + bob, 0.66, lie), 0)
+	hip.rotation.x = lerpf(lean, -PI / 2.0, lie)
+	o["neck"].rotation.x = lerpf(-lean * 0.7, PI * 0.47, lie)
+	o["tail"].rotation.x = lerpf(0.0, PI * 0.45, lie)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		o["legs"][i].rotation.x = w * side
+		o["arms"][i].rotation.x = lerpf(-w * side * 0.9, PI * 0.93, lie)
+		o["arms"][i].rotation.z = (i * 2 - 1) * lerpf(0.35, 0.05, lie)
 
 const FUR := {"bulu_salju": Color(0.93, 0.94, 0.97), "bulu_malam": Color(0.17, 0.17, 0.27),
 		"bulu_stroberi": Color(0.95, 0.55, 0.68), "bulu_emas": Color(0.98, 0.76, 0.15)}
 
 
-## Pasang topi dan model ban yang dibeli di toko.
-static func dress(o: Dictionary, hat: String, tube: String) -> void:
-	var body: Node3D = o["spin"].get_child(0)
-	var ring: MeshInstance3D = body.get_child(0)
-	match tube:
-		"ban_emas":
-			ring.material_override = mat(Color(1.0, 0.76, 0.08))
-		"ban_semangka":
-			ring.material_override = mat(Color(0.93, 0.22, 0.28))
-			var skin := TorusMesh.new()
-			skin.inner_radius = 0.98
-			skin.outer_radius = 1.22
-			add(body, skin, Color(0.14, 0.55, 0.20), Vector3(0, 0.32, 0))
-			for i in 10:
-				var a := i * TAU / 10.0
-				add(body, ball(0.07, 6), Color(0.08, 0.05, 0.05), Vector3(cos(a) * 0.82, 0.62, sin(a) * 0.82))
-		"ban_donat":
-			ring.material_override = mat(Color(0.82, 0.55, 0.28))
-			var icing := TorusMesh.new()
-			icing.inner_radius = 0.6
-			icing.outer_radius = 1.1
-			add(body, icing, Color(0.96, 0.45, 0.68), Vector3(0, 0.46, 0), Vector3(1.0, 0.75, 1.0))
-			for i in 18:
-				var a := i * TAU / 18.0
-				var r := 0.72 + 0.25 * float(i % 3) / 2.0
-				add(body, box(0.16, 0.06, 0.06), Color.from_hsv(float(i % 5) / 5.0, 0.7, 1.0),
-						Vector3(cos(a) * r, 0.66, sin(a) * r), Vector3.ONE, Vector3(0, a * 2.3, 0))
-		"ban_pelangi":
-			for i in 16:
-				var a := i * TAU / 16.0
-				add(body, ball(0.34, 8), Color.from_hsv(i / 16.0, 0.75, 1.0), Vector3(cos(a) * 0.86, 0.34, sin(a) * 0.86))
-			ring.visible = false
+## Pasang topi yang dibeli di toko.
+static func dress(o: Dictionary, hat: String) -> void:
+	var body: Node3D = o["face"]
 	match hat:
 		"topi_pesta":
 			add(body, cone(0.28, 0.0, 0.65), Color(0.95, 0.35, 0.65), Vector3(0, 2.62, -0.15))

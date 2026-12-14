@@ -3,11 +3,15 @@ extends RefCounted
 ## d = jarak di lintasan, x = posisi samping, h = tinggi di atas salju.
 
 enum Phase { AIM, RIDE, DONE, OVER }
-enum Item { NONE, RUDAL, BATU, PISANG, LUMPUR, BOM, PETIR, PERISAI, TURBO, TINTA }
+enum Mode { KLASIK, MAHKOTA, GUGUR, OMBAK }
+enum Item { NONE, RUDAL, BATU, PISANG, LUMPUR, BOM, PETIR, PERISAI, TURBO, TINTA, BEKU, TUKAR, RAKSASA }
 
-const NAMES := ["", "Rudal", "Batu", "Pisang", "Lumpur", "Bom Salju", "Petir", "Perisai", "Turbo", "Tinta"]
+const NAMES := ["", "Rudal", "Batu", "Pisang", "Lumpur", "Bom Salju", "Petir", "Perisai", "Turbo", "Tinta", "Es Beku", "Tukar Tempat", "Jadi Raksasa"]
 const Maps := preload("res://maps.gd")
-const LENGTH := 2600.0
+const LENGTHS := [2600.0, 3600.0, 2600.0, 6000.0]   # panjang lintasan tiap mode
+const CROWN_TIME := 80.0    # lama rebutan mahkota
+const OUT_EVERY := 20.0     # sistem gugur: tiap sekian detik yang paling belakang tersingkir
+static var LENGTH := 2600.0
 const HALF := 13.0          # setengah lebar arena
 static var map_no := 0
 static var curve := PackedFloat32Array()   # geseran jalan ke samping tiap 1 m
@@ -54,7 +58,7 @@ class Racer:
 	var head_start := false # pakai "Turbo Start" dari toko
 	var falling := 0.0      # sedang jatuh ke jurang
 	var human := false
-	var lives := 5
+	var bumps := 0         # berapa kali kena tabrak/kecebur (hanya catatan, tidak ada nyawa)
 	var drops := 0
 	var flips := 0
 	var magnet := 0.0
@@ -68,11 +72,23 @@ class Racer:
 	var ink := 0.0          # layar kena tinta
 	var think := 0.0        # jeda komputer sebelum memakai senjata
 	var hurt := 0.0         # baru saja kena serangan
+	var frozen := 0.0       # dibekukan: tidak bisa disetir
+	var giant := 0.0        # jadi raksasa: kebal dan dorongannya kuat
+	var out := false        # tersingkir (gugur) atau kesapu ombak
+	var out_time := 0.0
+	var held := 0.0         # lama memegang mahkota
 
 	func stopped() -> bool:
-		return finish > 0.0 or (human and lives <= 0)
+		return finish > 0.0 or out
 
 
+var kind := Mode.KLASIK
+var crown := -1             # pemegang mahkota, -1 = tergeletak di jalan
+var crown_d := 90.0
+var crown_x := 0.0
+var crown_safe := 0.0       # jeda sebelum mahkota bisa direbut lagi
+var wave_d := -45.0         # posisi ombak air bah
+var out_clock := OUT_EVERY
 var level := 1              # tingkat musuh 0..2
 var phase := Phase.AIM    # AIM = masih hitung mundur
 var count := 3.0
@@ -95,9 +111,6 @@ var next_id := 1
 var rng := RandomNumberGenerator.new()
 
 # jalan pintas ke data pemain di HP ini
-var lives: int:
-	get: return player.lives
-	set(v): player.lives = v
 var drops: int:
 	get: return player.drops
 var flips: int:
@@ -106,9 +119,19 @@ var rank: int:
 	get: return position_of(local)
 
 
-func _init(human_count := 1, bots := 3, mine := 0, map := 0) -> void:
+func _init(human_count := 1, bots := 3, mine := 0, map := 0, mode_kind := 0) -> void:
 	map_no = map
-	GAPS = Maps.LIST[map]["gaps"]
+	kind = mode_kind
+	LENGTH = LENGTHS[kind]
+	# lintasan yang lebih panjang: pola jurang peta diulang
+	var gaps: Array = []
+	var off := 0.0
+	while off < LENGTH:
+		for g in Maps.LIST[map]["gaps"]:
+			if off == 0.0 or g + off < LENGTH - 150.0:
+				gaps.append(g + off)
+		off += 2600.0
+	GAPS = gaps
 	humans = human_count
 	local = mine
 	rng.seed = 99
@@ -199,7 +222,7 @@ func _make_road() -> void:
 	# cabang: pulau di tengah, jauh dari jurang
 	forks = []
 	var d := 160.0 + mix.randf_range(0.0, 60.0)
-	while d < LENGTH - FORK_LEN - 100.0 and forks.size() < road[3]:
+	while d < LENGTH - FORK_LEN - 100.0 and forks.size() < int(road[3] * LENGTH / 2600.0):
 		var free := true
 		for g in GAPS:
 			if d + FORK_LEN > g - 110.0 and d < g + GAP_LEN + 40.0:
@@ -235,21 +258,23 @@ func _crash(i: int, away: float) -> void:
 	if r.safe > 0.0:
 		return
 	r.safe = 1.3
-	r.speed *= 0.55
 	r.knock += away * 8.0
-	if r.human and r.shield <= 0.0:
-		if r.bubble >= 0.35:
+	if r.shield <= 0.0 and r.giant <= 0.0:
+		if r.human and r.bubble >= 0.35:
 			r.bubble = 0.0
 			events.append([i, "pop"])
 		else:
-			_lose(i, "hit")
+			r.speed *= 0.55
+			_drop_crown(i)
+			if r.human:
+				_lose(i, "hit")
 
 
 func _walls(i: int, before: float) -> void:
 	var r := racers[i]
 	if r.h > 1.5:
 		return
-	# nyawa berkurang hanya kalau menabrak ujung pulau dari depan; menempel di pinggir aman
+	# yang dihitung tabrakan hanya ujung pulau dari depan; menempel di pinggir aman
 	for f in forks:
 		var post: float = f[0] + 2.0
 		if before < post and r.d >= post and absf(r.x) < 2.0:
@@ -370,12 +395,14 @@ func flip(i := -1) -> bool:
 	return true
 
 
-## Nilai urutan: yang finis duluan, lalu yang paling jauh; yang kehabisan nyawa paling belakang.
+## Nilai urutan: yang finis duluan, lalu yang paling jauh; sisanya menurut jarak.
 func _score(r: Racer) -> float:
+	if kind == Mode.MAHKOTA:
+		return r.held * 100000.0 + r.d * 0.001
+	if kind == Mode.GUGUR and r.out:
+		return -100000.0 + r.out_time
 	if r.finish > 0.0:
 		return 100000.0 - r.finish
-	if r.human and r.lives <= 0:
-		return r.d - 100000.0
 	return r.d
 
 
@@ -423,6 +450,14 @@ func use(i := -1) -> bool:
 		Item.TURBO:
 			r.speed = minf(52.0, r.speed + 18.0)
 			r.boost = 2.2
+		Item.BEKU:
+			var ahead := _ahead_of(who)
+			if ahead >= 0:
+				_hit(ahead, "beku")
+		Item.TUKAR:
+			_swap(who)
+		Item.RAKSASA:
+			r.giant = 6.0
 		Item.TINTA:
 			for k in racers.size():
 				if k != who and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
@@ -433,6 +468,34 @@ func use(i := -1) -> bool:
 						racers[k].slip = 1.2
 	events.append([who, "pakai"])
 	return true
+
+
+## Tukar tempat dengan pembalap terdekat di depan; kalau tidak ada, jadi turbo.
+func _swap(who: int) -> void:
+	var me := racers[who]
+	var k := _ahead_of(who)
+	if k < 0 or racers[k].falling > 0.0:
+		me.speed = minf(52.0, me.speed + 18.0)
+		me.boost = 2.2
+		return
+	var other := racers[k]
+	if other.shield > 0.0 or other.giant > 0.0:
+		events.append([k, "tahan"])
+		return
+	var d := me.d
+	var x := me.x
+	me.d = other.d
+	me.x = other.x
+	other.d = d
+	other.x = x
+	for r in [me, other]:
+		r.target = r.x
+		r.h = 0.0
+		r.vy = 0.0
+		r.air = false
+		r.flip = -1.0
+		r.safe = 1.0
+	events.append([k, "tukar"])
 
 
 ## Pembalap terdekat di depan; -1 kalau tidak ada.
@@ -457,7 +520,7 @@ func _hit(k: int, why: String) -> void:
 	var r := racers[k]
 	if r.stopped() or r.ghost > 0.0:
 		return
-	if r.shield > 0.0:
+	if r.shield > 0.0 or r.giant > 0.0:
 		events.append([k, "tahan"])
 		return
 	if r.bubble >= 0.35:
@@ -465,7 +528,12 @@ func _hit(k: int, why: String) -> void:
 		events.append([k, "pop"])
 		return
 	r.hurt = 7.0
-	if why == "pisang":
+	_drop_crown(k)
+	if why == "beku":
+		r.frozen = 2.0
+		r.stun = 2.0
+		r.speed *= 0.3
+	elif why == "pisang":
 		r.slip = 1.3
 		r.speed *= 0.7
 	else:
@@ -525,8 +593,9 @@ func _weapons(dt: float) -> void:
 
 ## Yang tertinggal dapat senjata lebih galak, yang di depan lebih banyak pertahanan.
 func _lucky(k: int) -> int:
-	var front := [Item.PISANG, Item.LUMPUR, Item.PERISAI, Item.BATU, Item.TINTA, Item.TURBO]
-	var back := [Item.RUDAL, Item.RUDAL, Item.BOM, Item.PETIR, Item.TURBO, Item.BATU, Item.TINTA, Item.PERISAI]
+	var front := [Item.PISANG, Item.LUMPUR, Item.PERISAI, Item.BATU, Item.TINTA, Item.TURBO, Item.RAKSASA]
+	var back := [Item.RUDAL, Item.RUDAL, Item.BOM, Item.PETIR, Item.TURBO, Item.BATU, Item.TINTA, Item.PERISAI,
+			Item.BEKU, Item.BEKU, Item.TUKAR, Item.TUKAR, Item.RAKSASA]
 	var pool: Array = front if position_of(k) == 1 else back
 	return pool[rng.randi_range(0, pool.size() - 1)]
 
@@ -553,10 +622,115 @@ func step(dt: float) -> void:
 			r.finish = time
 			if r.human:
 				events.append([i, "win"])
+	_rules(dt)
 	_bump()
 	_collect()
 	_weapons(dt)
 	_check_end(dt)
+
+
+## Mahkota direbut oleh pembalap k.
+func _take_crown(k: int) -> void:
+	if crown >= 0 and racers[crown].human:
+		events.append([crown, "lepas"])
+	crown = k
+	crown_safe = 1.5
+	if racers[k].human:
+		events.append([k, "mahkota"])
+
+
+## Pemegang kena masalah: mahkota terlempar ke depan, siapa saja boleh memungut.
+func _drop_crown(i: int) -> void:
+	if kind != Mode.MAHKOTA or crown != i:
+		return
+	if racers[i].human:
+		events.append([i, "lepas"])
+	crown = -1
+	crown_safe = 0.8
+	_place_crown(racers[i].d + 30.0)
+
+
+func _place_crown(d: float) -> void:
+	crown_d = d
+	for g in GAPS:
+		if crown_d > g - 12.0 and crown_d < g + GAP_LEN + 8.0:
+			crown_d = g + GAP_LEN + 14.0
+	crown_x = rng.randf_range(-6.0, 6.0)
+	if island(crown_d) > 0.0:
+		crown_x = 8.5 if crown_x >= 0.0 else -8.5
+
+
+## Kelangsungan mode khusus: mahkota, gugur, ombak.
+func _rules(dt: float) -> void:
+	match kind:
+		Mode.MAHKOTA:
+			crown_safe = maxf(0.0, crown_safe - dt)
+			if crown >= 0:
+				if racers[crown].stopped():
+					crown = -1
+					_place_crown(racers[0].d + 30.0)
+				else:
+					racers[crown].held += dt
+					return
+			var back := INF
+			var front := 0.0
+			for k in racers.size():
+				var r := racers[k]
+				if r.stopped():
+					continue
+				back = minf(back, r.d)
+				front = maxf(front, r.d)
+				if crown_safe <= 0.0 and r.falling <= 0.0 and r.h < 3.0 and absf(r.d - crown_d) < 2.5 and absf(r.x - crown_x) < 2.6:
+					_take_crown(k)
+					return
+			if back != INF and crown_d < back - 6.0:    # terlewat semua: pindah ke depan
+				_place_crown(front + 35.0)
+		Mode.GUGUR:
+			out_clock -= dt
+			var alive: Array = []
+			for k in racers.size():
+				if not racers[k].stopped():
+					alive.append(k)
+			if out_clock <= 0.0 and alive.size() > 1:
+				out_clock = OUT_EVERY
+				var last: int = alive[0]
+				for k in alive:
+					if racers[k].d < racers[last].d:
+						last = k
+				_eliminate(last)
+				alive.erase(last)
+			var finisher := racers.any(func(r): return r.finish > 0.0)
+			if alive.size() == 1 and not finisher:
+				racers[alive[0]].finish = time        # tinggal satu: dia pemenangnya
+				if racers[alive[0]].human:
+					events.append([alive[0], "win"])
+		Mode.OMBAK:
+			var speed := minf(44.0, 18.0 + time * 0.12)
+			wave_d += speed * dt
+			var near := INF
+			for k in humans:
+				if not racers[k].stopped():
+					near = minf(near, racers[k].d)
+			if near != INF:        # ombak tidak pernah tertinggal jauh
+				wave_d = maxf(wave_d, near - 85.0)
+			for k in racers.size():
+				var r := racers[k]
+				if not r.stopped() and time > 3.0 and wave_d >= r.d:
+					_eliminate(k)
+
+
+func _eliminate(k: int) -> void:
+	var r := racers[k]
+	r.out = true
+	r.out_time = time
+	r.speed = 0.0
+	r.item = Item.NONE
+	events.append([k, "keluar"])
+
+
+## Jarak ombak di belakang pembalap (meter).
+func wave_gap(i: int) -> float:
+	return maxf(0.0, racers[i].d - wave_d)
 
 
 func _check_end(dt: float) -> void:
@@ -567,6 +741,15 @@ func _check_end(dt: float) -> void:
 			left += 1
 		if racers[k].finish > 0.0:
 			finished = true
+	if kind == Mode.MAHKOTA:
+		if time >= CROWN_TIME or left == 0:
+			phase = Phase.DONE
+		return
+	if kind != Mode.KLASIK and left == 0:
+		phase = Phase.DONE
+		return
+	if kind == Mode.OMBAK:
+		return
 	if finished and left > 0:
 		wait += dt
 	if left == 0 or wait > WAIT_LAST:
@@ -607,6 +790,11 @@ func _think(i: int) -> void:
 	for gl in gap_lanes:
 		if r.d > gl[0] - 100.0 and r.d < gl[0]:
 			want = gl[1]
+	if kind == Mode.MAHKOTA and crown != i:
+		if crown < 0 and crown_d - r.d > 0.0 and crown_d - r.d < 45.0:
+			want = crown_x
+		elif crown >= 0 and absf(racers[crown].d - r.d) < 9.0 and level > 0:
+			want = racers[crown].x
 	r.target = clampf(want, -HALF + 1.0, HALF - 1.0)
 
 
@@ -617,6 +805,8 @@ static func slide(r: Racer, dt: float) -> void:
 	if r.push != 0.0:
 		r.target = clampf(r.x + r.push / 9.0, -HALF, HALF)
 	var steer_v := clampf((r.target - r.x) * (9.0 if r.human else 6.0), -reach, reach)
+	if r.frozen > 0.0:    # beku: tidak bisa belok
+		steer_v = 0.0
 	if r.slip > 0.0:    # tergelincir: setir tidak menurut
 		steer_v = sin(r.slip * 11.0) * 12.0
 	r.x += (steer_v + r.knock) * dt
@@ -642,6 +832,8 @@ func _move(i: int, dt: float) -> void:
 	r.slip = maxf(0.0, r.slip - dt)
 	r.shield = maxf(0.0, r.shield - dt)
 	r.ink = maxf(0.0, r.ink - dt)
+	r.frozen = maxf(0.0, r.frozen - dt)
+	r.giant = maxf(0.0, r.giant - dt)
 	if r.falling > 0.0:
 		_sink(i, dt)
 		return
@@ -650,6 +842,17 @@ func _move(i: int, dt: float) -> void:
 	if not r.human:
 		# sedikit karet gelang supaya selalu ada lawan di dekat pemain
 		cruise = BOT_SPEED[level] + clampf((_leader() - r.d) * 0.12, BOT_SLOW[level], BOT_CHASE[level])
+	if kind == Mode.OMBAK and not r.human:
+		cruise = BOT_SPEED[level]
+	if kind == Mode.MAHKOTA and crown >= 0:
+		if crown == i:
+			cruise -= 1.5            # pemegang agak berat, supaya bisa dikejar
+		else:
+			var lead: float = racers[crown].d - r.d
+			if r.human:
+				cruise += clampf(lead * 0.15, 0.0, 6.0)
+			else:
+				cruise = racers[crown].speed + clampf(lead * 0.3, -6.0, 8.0)
 	if r.stun > 0.0:
 		cruise = 14.0
 	if r.ghost > 0.0:
@@ -705,18 +908,19 @@ func _move(i: int, dt: float) -> void:
 			r.speed = minf(52.0, maxf(r.speed + 14.0, 40.0))
 			r.boost = 1.6
 			events.append([i, "boost"])
-	if r.safe > 0.0 or r.shield > 0.0:
+	if r.safe > 0.0 or r.shield > 0.0 or r.giant > 0.0:
 		return
 	for k in rocks:
 		if absf(r.d - k[0]) < k[2] + 0.4 and absf(r.x - k[1]) < k[2] + 0.5:
 			r.safe = 1.2
-			r.speed *= 0.45
 			r.knock += 8.0 if r.x >= k[1] else -8.0
-			if r.human:
-				if r.bubble >= 0.35:
-					r.bubble = 0.0
-					events.append([i, "pop"])
-				else:
+			if r.human and r.bubble >= 0.35:
+				r.bubble = 0.0
+				events.append([i, "pop"])
+			else:
+				r.speed *= 0.45
+				_drop_crown(i)
+				if r.human:
 					_lose(i, "hit")
 
 
@@ -755,6 +959,7 @@ func _fall(i: int) -> void:
 	r.safe = FALL_TIME + 3.0
 	r.ghost = FALL_TIME + 3.0
 	r.bubble = 0.0
+	_drop_crown(i)
 	if r.human:
 		_lose(i, "fall")
 
@@ -791,7 +996,7 @@ func _climb_out(r: Racer) -> void:
 
 func _lose(i: int, why: String) -> void:
 	var r := racers[i]
-	r.lives = maxi(0, r.lives - 1)
+	r.bumps += 1
 	events.append([i, why])
 
 
@@ -805,11 +1010,12 @@ func _bump() -> void:
 				continue
 			var dx := b.x - a.x
 			var dd := b.d - a.d
-			if absf(dx) > 2.1 or absf(dd) > 2.2 or absf(a.h - b.h) > 1.5:
+			var reach := 2.9 if a.giant > 0.0 or b.giant > 0.0 else 1.7
+			if absf(dx) > reach or absf(dd) > reach + 0.1 or absf(a.h - b.h) > 1.5:
 				continue
 			var side := signf(dx) if dx != 0.0 else 1.0
 			# dipisahkan sedikit demi sedikit supaya tidak meloncat
-			var soft := maxf(0.0, 2.1 - absf(dx)) * 0.12
+			var soft := maxf(0.0, 1.7 - absf(dx)) * 0.12
 			a.x = clampf(a.x - side * soft, -HALF, HALF)
 			b.x = clampf(b.x + side * soft, -HALF, HALF)
 			if a.bump_wait > 0.0 or b.bump_wait > 0.0:
@@ -822,6 +1028,14 @@ func _bump() -> void:
 			var force := 18.0 + maxf(0.0, (a.vx - b.vx) * side) * 1.2
 			var ka := force * pb / (pa + pb)
 			var kb := force * pa / (pa + pb)
+			if kind == Mode.MAHKOTA and crown_safe <= 0.0 and (crown == i or crown == j):
+				_take_crown(j if crown == i else i)
+			if a.giant > 0.0 and b.giant <= 0.0:
+				ka = 0.0
+				kb = force * 1.8
+			elif b.giant > 0.0 and a.giant <= 0.0:
+				kb = 0.0
+				ka = force * 1.8
 			a.knock -= side * ka
 			b.knock += side * kb
 			if absf(dd) > 0.6:    # tabrak dari belakang: yang depan terdorong maju
@@ -858,12 +1072,12 @@ func pack() -> Array:
 	var out := []
 	for r in racers:
 		out.append([r.d, r.x, r.h, r.vy, r.vx, r.speed, r.bubble, r.air, r.boost, r.flip,
-				r.lives, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
-				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist])
+				0, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
+				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist, r.out, r.out_time, r.held, r.frozen, r.giant])
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
-	return [phase, time, out, waits, shots, traps, count]
+	return [phase, time, out, waits, shots, traps, count, [wave_d, crown, crown_d, crown_x, out_clock]]
 
 
 func unpack(data: Array) -> void:
@@ -885,7 +1099,6 @@ func unpack(data: Array) -> void:
 		r.air = v[7]
 		r.boost = v[8]
 		r.flip = v[9]
-		r.lives = v[10]
 		r.drops = v[11]
 		r.flips = v[12]
 		r.finish = v[13]
@@ -903,11 +1116,21 @@ func unpack(data: Array) -> void:
 		r.falling = v[23]
 		if not mine:
 			r.assist = v[24]
+		r.out = v[25]
+		r.out_time = v[26]
+		r.held = v[27]
+		r.frozen = v[28]
+		r.giant = v[29]
 	for i in mini(data[3].size(), boxes.size()):
 		boxes[i][2] = data[3][i]
 	shots = data[4]
 	traps = data[5]
 	count = data[6]
+	wave_d = data[7][0]
+	crown = data[7][1]
+	crown_d = data[7][2]
+	crown_x = data[7][3]
+	out_clock = data[7][4]
 
 
 ## Di HP tamu: gerakkan perkiraan di antara kiriman supaya tetap mulus.
@@ -916,6 +1139,8 @@ func predict(dt: float) -> void:
 		count = maxf(0.0, count - dt)
 	if phase != Phase.RIDE:
 		return
+	if kind == Mode.OMBAK:
+		wave_d += minf(44.0, 18.0 + time * 0.12) * dt
 	for s in shots:
 		s[2] += (75.0 if s[1] == Item.RUDAL else 62.0) * dt
 	for i in racers.size():

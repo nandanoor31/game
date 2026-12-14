@@ -8,8 +8,11 @@ const Net := preload("res://net.gd")
 const Maps := preload("res://maps.gd")
 const Scenery := preload("res://scenery.gd")
 const Gear := preload("res://gear.gd")
+const Mode3d := preload("res://mode3d.gd")
 
 var gear: Node3D
+var extra: Node3D           # mahkota atau ombak
+var kind_id := 0            # mode yang dikirim tuan rumah (dipakai HP tamu)
 var fire_finger := -1
 var arrow_fingers := {}      # nomor jari -> arah tombol panah yang ditekan
 var hold_dir := 0
@@ -169,7 +172,7 @@ func _use_stock() -> void:
 			"s_turbo":
 				race.player.head_start = true
 			"s_senjata":
-				race.player.item = randi_range(1, 9)
+				race.player.item = randi_range(1, 12)
 	if not names.is_empty():
 		ui.say.call_deferred("Bantuan dipakai!")
 
@@ -234,18 +237,19 @@ func _failed(reason: String) -> void:
 func _host_start(count: int) -> void:
 	if net.friend == 0:
 		return
-	bots = count
+	bots = maxi(count, 2) if data.kind == Race.Mode.GUGUR else count
 	looks = [data.my_look(), net.friend_look]
 	layout = randi()
-	net.start_game(bots, looks, data.map, layout)
+	net.start_game(bots, looks, data.map, layout, data.kind)
 	_start()
 
 
-func _guest_start(count: int, gold_list: Array, map: int, seed_: int) -> void:
+func _guest_start(count: int, gold_list: Array, map: int, seed_: int, kind_: int) -> void:
 	layout = seed_
 	mode = "tamu"
 	map_id = clampi(map, 0, Maps.LIST.size() - 1)
 	bots = count
+	kind_id = clampi(kind_, 0, 3)
 	looks = gold_list
 	_start()
 
@@ -294,16 +298,30 @@ func _finish() -> void:
 	var me: RefCounted = race.player
 	var place: int = race.position_of(race.local)
 	var done: bool = me.finish > 0.0
-	earned = me.drops * 2 + ([60, 40, 25, 10, 10][place - 1] if done else 0)
+	var meters := int(me.d)
+	earned = me.drops * 2 + ([60, 40, 25, 10, 10][place - 1] if done or race.kind == Race.Mode.MAHKOTA or race.kind == Race.Mode.GUGUR else 0)
+	if race.kind == Race.Mode.OMBAK:
+		earned += meters / 30
+		data.flood_best = maxi(data.flood_best, meters)
 	data.coins += earned
 	data.best = maxi(data.best, me.drops)
 	data.races += 1
 	data.write_file()
 	var title := "Waduh, kandas!"
-	var detail := "Nyawanya habis, coba lagi yuk"
+	var detail := "Temanmu sudah finis duluan"
 	if done:
 		title = ["Juara 1, mantap!", "Juara 2, tipis!", "Juara 3, lumayan", "Finis juga!", "Finis juga!"][place - 1]
 		detail = "%d tetesan  |  %d salto  |  %.0f detik" % [me.drops, me.flips, me.finish]
+	match race.kind:
+		Race.Mode.MAHKOTA:
+			title = "Raja mahkota!" if place == 1 else "Mahkotanya kurang lama!"
+			detail = "Kamu pegang %.0f detik  |  urutan %d" % [me.held, place]
+		Race.Mode.GUGUR:
+			title = "Kamu yang terakhir bertahan!" if place == 1 else "Tersingkir!"
+			detail = "Urutan %d dari %d  |  %d tetesan" % [place, race.racers.size(), me.drops]
+		Race.Mode.OMBAK:
+			title = "Kesapu ombak!" if me.out else "Lolos dari ombak!"
+			detail = "Bertahan %d meter  |  rekor %d meter" % [meters, data.flood_best]
 	var again := "Gas lagi!"
 	if mode != "":
 		var mine: int = race.position_of(race.local)
@@ -401,18 +419,21 @@ func _new_race(preview := true) -> void:
 		world.queue_free()
 	var map: int = map_id if mode == "tamu" else data.map
 	Race.layout = layout
+	var kind: int = kind_id if mode == "tamu" else data.kind
+	if preview:
+		kind = Race.Mode.KLASIK
 	if mode == "":
-		race = Race.new(1, data.bots, 0, map)
+		# sistem gugur butuh lawan
+		var rivals: int = 3 if kind == Race.Mode.GUGUR and data.bots == 0 else data.bots
+		race = Race.new(1, rivals, 0, map, kind)
 	else:
-		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map)
+		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map, kind)
 	_theme(map)
 	race.level = data.level
 	if preview:    # layar menu: tidak perlu benda permainan sepanjang lintasan
 		for list in [race.drop_list, race.boxes, race.boosts, race.ramps, race.rocks]:
 			list.clear()
 		Race.forks = []
-	if mode == "" and data.owned.has("nyawa"):
-		race.lives = 6
 	if mode == "" and data.owned.has("magnet"):
 		race.player.magnet = 1.6
 	if mode == "" and data.owned.has("gelembung"):
@@ -436,7 +457,7 @@ func _new_race(preview := true) -> void:
 	for it in race.drop_list:
 		drop_nodes.append(W.drop(world, W.at(it[0], it[1], 1.0 + it[2])))
 	Scenery.forks(world, map)
-	if not preview:
+	if not preview and (race.kind == Race.Mode.KLASIK or race.kind == Race.Mode.GUGUR):
 		_finish_gate()
 	Scenery.cull(world)
 
@@ -454,7 +475,7 @@ func _new_race(preview := true) -> void:
 		elif mode != "" and i < 2 and i < looks.size():
 			mine = looks[i]
 		var o := W.otter(world, W.FUR.get(mine[0], furs[i]), sleds[i])
-		W.dress(o, str(mine[1]), str(mine[2]))
+		W.dress(o, str(mine[1]))
 		otters.append(o)
 		var sp := _particles(Color(1, 1, 1, 0.85), 0.14, 36, 0.55)
 		sp.direction = Vector3(0, 0.8, 1)
@@ -515,6 +536,9 @@ func _new_race(preview := true) -> void:
 	gear = Gear.new()
 	world.add_child(gear)
 	gear.setup(race, otters)
+	extra = Mode3d.new()
+	world.add_child(extra)
+	extra.setup(race)
 	gear._puff(W.at(14.0, 0.0, 0.5), 0.02)
 	_sync(0.0)
 
@@ -680,10 +704,12 @@ func _process(delta: float) -> void:
 func _react_one(who: int, e: String) -> void:
 	if e == "fall" and who < trail_points.size():
 		trail_points[who].clear()
-	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur"] and who < otters.size():
+	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur", "beku", "tukar"] and who < otters.size():
 		gear.blast(who)
 	if e == "tumble":
 		tumbling[who] = 0.9
+	if e == "keluar" and who != race.local:
+		ui.say("Satu tersingkir!" if race.kind == Race.Mode.GUGUR else "Ada yang kesapu!")
 	if who != race.local:
 		return
 	match e:
@@ -724,15 +750,25 @@ func _react_one(who: int, e: String) -> void:
 			ui.say("Dapat %s!" % Race.NAMES[race.player.item] if race.player.item > 0 else "Dapat senjata!")
 		"pakai":
 			_sfx("boost")
-		"rudal", "batu", "bom", "petir", "pisang", "lumpur":
+		"rudal", "batu", "bom", "petir", "pisang", "lumpur", "beku", "tukar":
 			_sfx("hit")
 			_buzz(100)
 			ui.say({"rudal": "Kena rudal!", "batu": "Ketimpuk batu!", "bom": "Kena bom salju!",
-					"petir": "Kesamber petir!", "pisang": "Kepeleset!", "lumpur": "Nyangkut lumpur!"}[e])
+					"petir": "Kesamber petir!", "beku": "Kamu dibekukan!", "tukar": "Posisimu ditukar!", "pisang": "Kepeleset!", "lumpur": "Nyangkut lumpur!"}[e])
 		"tinta":
 			ui.say("Layarmu kena tinta!")
 		"tahan":
 			ui.say("Perisai nahan!")
+		"keluar":
+			_sfx("fall")
+			_buzz(200)
+			ui.say("Kesapu ombak!" if race.kind == Race.Mode.OMBAK else "Tersingkir!")
+		"mahkota":
+			_sfx("win")
+			ui.say("Mahkota di tanganmu!")
+		"lepas":
+			_sfx("hit")
+			ui.say("Mahkotamu lepas!")
 		"win":
 			_sfx("splash")
 			_sfx("win")
@@ -744,12 +780,14 @@ func _texts() -> void:
 	if race.phase == Race.Phase.AIM:
 		hint = "Bersiap!\n" + ("Tahan tombol panah untuk belok" if data.ctrl == 1 else "Tempel jari, geser untuk belok")
 	elif race.phase == Race.Phase.RIDE:
-		if mode != "" and me.finish > 0.0:
+		if me.out:
+			hint = "Tunggu temanmu..." if mode != "" else ""
+		elif mode != "" and me.finish > 0.0:
 			hint = "Kamu sudah finis!\nTunggu temanmu..."
-		elif mode != "" and me.lives <= 0:
-			hint = "Nyawamu habis.\nTunggu temanmu..."
 		elif me.air and me.falling <= 0.0:
 			hint = "Tekan tombol salto!" if me.flip < 0.0 else ""
+		elif me.d < 120.0 and race.kind != Race.Mode.KLASIK:
+			hint = ["", "Rebut mahkotanya,\npegang selama mungkin!", "Jangan jadi yang\npaling belakang!", "Jangan sampai\nkekejar ombak!"][race.kind]
 		elif me.d < 120.0:
 			hint = ("Tekan panah kiri-kanan,\n" if data.ctrl == 1 else "Geser jauh = belok tajam,\n") + "kejar panah kuning!"
 	var number := 0
@@ -770,7 +808,27 @@ func _texts() -> void:
 	ui.set_flip(playing and up, left_air > Race.FLIP_TIME)
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
-	ui.update_hud(me.lives, me.drops, race.position_now() if race.phase == Race.Phase.RIDE else 0, hint)
+	var rank := ""
+	var status := ""
+	var near := 0.0          # seberapa dekat ombak, 0..1
+	if race.phase == Race.Phase.RIDE:
+		rank = "#%d" % race.position_now()
+		match race.kind:
+			Race.Mode.MAHKOTA:
+				status = "Sisa %d detik  |  mahkotamu %d detik" % [ceili(maxf(0.0, Race.CROWN_TIME - race.time)), int(me.held)]
+			Race.Mode.GUGUR:
+				if not me.stopped():
+					var last: bool = not race.racers.any(func(o): return o != me and not o.stopped() and o.d < me.d)
+					status = "Gugur dalam %d detik%s" % [ceili(maxf(0.0, race.out_clock)), "\nAWAS, kamu paling belakang!" if last else ""]
+			Race.Mode.OMBAK:
+				rank = "%d m" % int(me.d)
+				if not me.out:
+					var gap: float = race.wave_gap(race.local)
+					status = "Ombak %d m di belakang" % int(gap)
+					near = clampf(1.0 - gap / 40.0, 0.0, 1.0)
+	ui.update_hud(me.drops, rank, hint)
+	ui.set_status(status, near)
+	ui.set_turbo(playing and race.phase == Race.Phase.RIDE and me.boost > 0.0)
 
 
 ## Uji dua salinan game di satu komputer.
@@ -818,6 +876,7 @@ func _test_net(as_host: bool) -> void:
 func _sync(dt: float) -> void:
 	t += dt
 	var p: RefCounted = race.player
+	extra.update(t)
 	for i in race.racers.size():
 		var r: RefCounted = race.racers[i]
 		var o: Dictionary = otters[i]
@@ -831,19 +890,35 @@ func _sync(dt: float) -> void:
 		var wobble: float = clampf(absf(r.knock) / 9.0, 0.0, 1.0) * sin(t * 24.0) * 0.16
 		root.rotation.z += clampf(-r.knock * 0.03, -0.3, 0.3)
 		o["spin"].scale = Vector3(1.0 - wobble, 1.0 + wobble, 1.0 - wobble)
+		o["spin"].scale *= 1.0 + 0.7 * clampf(minf(r.giant * 3.0, (6.0 - r.giant) * 3.0), 0.0, 1.0)
+		if r.frozen > 0.0 and not o.has("es"):
+			var cube := W.add(root, W.box(2.9, 3.4, 2.9), Color(0.65, 0.9, 1.0, 0.45), Vector3(0, 1.5, 0))
+			cube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			o["es"] = cube
+		if o.has("es"):
+			o["es"].visible = r.frozen > 0.0
+		var gait := 3 if r.air or r.boost > 0.0 or r.flip >= 0.0 or r.speed > 28.0 else (2 if r.speed >= 17.0 else 1)
+		if not playing or race.phase == Race.Phase.AIM or r.finish > 0.0:
+			gait = 0
+		elif r.falling > 0.0:
+			gait = 2        # kaki menggapai-gapai
+		elif r.frozen > 0.0:
+			gait = 0
+		W.pose(o, gait, r.speed, dt)
+		var riding: bool = race.phase == Race.Phase.RIDE and not r.air
+		sprays[i].emitting = riding and gait >= 2
+		if riding and gait > 0:
+			var big: float = 1.0 + 0.7 * clampf(minf(r.giant * 3.0, (6.0 - r.giant) * 3.0), 0.0, 1.0)
+			_trail(i, r, gait, big)
+		elif r.air and not trail_points[i].is_empty() and trail_points[i][-1] != null:
+			trail_points[i].append(null)
 		o["spin"].rotation.x = r.flip / Race.FLIP_TIME * TAU if r.flip >= 0.0 else 0.0
 		var bubble: MeshInstance3D = o["bubble"]
 		bubble.visible = r.bubble > 0.0 or race.phase == Race.Phase.AIM
 		var k: float = 0.45 + r.bubble * 0.55 if r.bubble > 0.0 else 0.02
 		bubble.scale = Vector3(k, k, k)
-		var riding: bool = race.phase == Race.Phase.RIDE and not r.air
-		sprays[i].emitting = riding
 		for f in flames[i]:
 			f.emitting = r.boost > 0.0
-		if riding:
-			_trail(i, r)
-		elif r.air and not trail_points[i].is_empty() and trail_points[i][-1] != null:
-			trail_points[i].append(null)
 		ui.set_progress(i, 0.0 if race.phase == Race.Phase.AIM else r.d / Race.LENGTH)
 		if r.falling > 0.0:    # berguling selama jatuh
 			root.rotation.x = t * 5.0
@@ -853,7 +928,7 @@ func _sync(dt: float) -> void:
 			var left: float = clampf(tumbling[i] / 0.9, 0.0, 1.0)
 			root.rotation.z += sin(left * TAU * 2.0) * 1.3 * left
 			root.position.y += absf(sin(left * PI * 3.0)) * 0.7 * left
-		root.visible = (playing or i == race.local) and (r.ghost <= 0.0 or r.falling > 0.0 or fmod(t * 7.0, 1.0) < 0.55)
+		root.visible = (playing or i == race.local) and not r.out and (r.ghost <= 0.0 or r.falling > 0.0 or fmod(t * 7.0, 1.0) < 0.55)
 		if not playing:
 			root.rotation = Vector3(0, PI + sin(t * 0.8) * 0.35, 0)
 
@@ -897,43 +972,77 @@ func _sync(dt: float) -> void:
 		cam_turn = 0.0
 		fall_view = 0.0
 		var seat := W.at(0.0, 0.0)
-		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 3.1, 7.4)
-		cam.look_at(seat + Vector3(0, 0.5, 0))
+		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 4.2, 13.0)
+		cam.look_at(seat + Vector3(0, -0.2, 0))
+		if ui.current == "shop":
+			cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 4.6, 11.0)
+			cam.look_at(seat + Vector3(0, -1.2, 0))
 		cam.fov = 62.0
 	gear.update(t)
 	_texts()
 
 
-func _trail(i: int, r: RefCounted) -> void:
+## Jejak di salju: jalan/lari = tapak kaki kiri-kanan, meluncur = satu jalur lebar bekas perut.
+## Ukurannya ikut besar saat jadi raksasa.
+func _trail(i: int, r: RefCounted, gait: int, size: float) -> void:
 	var pts: Array = trail_points[i]
 	var here := W.at(r.d, r.x, 0.07)
-	if not pts.is_empty() and pts[-1] != null and pts[-1].distance_to(here) < 1.0:
+	var belly := gait == 3
+	var last = pts[-1] if not pts.is_empty() else null
+	var stride: float = 1.0 if belly else (1.5 if gait == 1 else 2.4) * size
+	if last != null and last["belly"] == belly and last["pos"].distance_to(here) < stride:
 		return
-	pts.append(here)
-	while pts.size() > 70:
+	var ahead := Vector3(Race.bend(r.d + 1.0) - Race.bend(r.d) + r.vx / maxf(r.speed, 8.0), 0.0, -1.0).normalized()
+	var side := Vector3(-ahead.z, 0.0, ahead.x)
+	var foot := 1.0 if last == null or last.get("foot", -1.0) < 0.0 else -1.0
+	var at := here if belly else here + side * foot * 0.34 * size
+	pts.append({"pos": at, "belly": belly, "size": size, "ahead": ahead, "side": side, "foot": foot})
+	while pts.size() > 48:
 		pts.pop_front()
 	var mesh: ImmediateMesh = trails[i].mesh
 	mesh.clear_surfaces()
-	var half := 0.55 if r.boost <= 0.0 else 0.85
 	var started := false
-	for n in range(1, pts.size()):
-		var a = pts[n - 1]
-		var b = pts[n]
-		if a == null or b == null or a.distance_to(b) > 6.0:
+	for n in pts.size():
+		var m = pts[n]
+		if m == null:
+			continue
+		var p = pts[n - 1] if n > 0 else null
+		if m["belly"] and (p == null or not p["belly"] or p["pos"].distance_to(m["pos"]) > 6.0):
 			continue
 		if not started:
 			mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 			started = true
-		# dua alur sejajar, makin tipis di ujung belakang
-		var w := 0.2 * float(n) / pts.size() + 0.04
-		for s in [-half, half]:
-			var off := Vector3(s, 0, 0)
-			for v in [a + off + Vector3(-w, 0, 0), b + off + Vector3(-w, 0, 0), b + off + Vector3(w, 0, 0),
-					a + off + Vector3(-w, 0, 0), b + off + Vector3(w, 0, 0), a + off + Vector3(w, 0, 0)]:
+		var s: float = m["size"]
+		if m["belly"]:
+			# makin tipis di ujung belakang
+			var wide: float = (0.3 + 0.4 * float(n) / pts.size()) * s
+			var from: Vector3 = p["pos"]
+			var to: Vector3 = m["pos"]
+			var w: Vector3 = m["side"] * wide
+			for v in [from - w, to - w, to + w, from - w, to + w, from + w]:
 				mesh.surface_add_vertex(v)
+		else:
+			var f: Vector3 = m["ahead"]
+			var g: Vector3 = m["side"]
+			_dot_mark(mesh, m["pos"], f, g, 0.22 * s, 0.30 * s)                  # telapak
+			for toe in [-1.0, 0.0, 1.0]:                                          # tiga jari
+				_dot_mark(mesh, m["pos"] + f * (0.45 - absf(toe) * 0.07) * s + g * toe * 0.19 * s, f, g, 0.085 * s, 0.11 * s)
 	if started:
 		mesh.surface_end()
 
+
+## Bulatan lonjong menempel di permukaan salju.
+func _dot_mark(mesh: ImmediateMesh, mid: Vector3, ahead: Vector3, side: Vector3, wide: float, long: float) -> void:
+	var rim: Array = []
+	for k in 10:
+		var a := k * TAU / 10.0
+		var v := mid + side * cos(a) * wide + ahead * sin(a) * long
+		v.y = mid.y + (v.z - mid.z) * W.SLOPE
+		rim.append(v)
+	for k in 10:
+		mesh.surface_add_vertex(mid)
+		mesh.surface_add_vertex(rim[k])
+		mesh.surface_add_vertex(rim[(k + 1) % 10])
 
 ## Mengambil gambar contoh untuk diperiksa.
 func _shots() -> void:
@@ -965,7 +1074,6 @@ func _shots() -> void:
 		await get_tree().process_frame
 	print("MULAI fase=%d kecepatan=%.0f" % [race.phase, race.player.speed])
 	while race.player.d < 243.0 and race.phase == Race.Phase.RIDE:
-		race.lives = 3
 		await get_tree().process_frame
 	race.player.item = 1
 	race.traps.append([900, 3, race.player.d + 7.0, race.player.x - 3.0, 1])
@@ -994,7 +1102,6 @@ func _shots() -> void:
 	race.player.ink = 0.0
 	race.player.d = Race.LENGTH - 5.0
 	while race.phase == Race.Phase.RIDE:
-		race.lives = 3
 		race.step(1.0 / 30.0)
 	await get_tree().create_timer(0.8).timeout
 	_save("shot_5.png")
