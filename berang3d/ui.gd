@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 6
+const BUILD := 7
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -52,6 +52,7 @@ var map_labels: Array = []
 var lbl_pop: Label
 var pop_tween: Tween
 var bar_marks: Array = []
+var loading_screen: ColorRect
 var res_title: Label
 var res_text: Label
 var res_coins: Label
@@ -104,6 +105,7 @@ func setup(data: RefCounted) -> void:
 	_together()
 	_host()
 	_join()
+	_loading()
 	_check_update()
 
 
@@ -154,6 +156,23 @@ func _text(parent: Node, text: String, size: int, color := Color.WHITE, outline 
 		l.add_theme_color_override("font_outline_color", outline)
 		l.add_theme_constant_override("outline_size", int(size * 0.22))
 	parent.add_child(l)
+	return l
+
+
+## Tulisan panjang mengecil sendiri, tidak melebarkan kotaknya.
+func _fit(l: Label, size: int) -> Label:
+	l.clip_text = true
+	l.draw.connect(func():
+		var f := l.get_theme_font("font")
+		var wide := 0.0
+		for line in l.text.split("\n"):
+			wide = maxf(wide, f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
+		wide += size * 0.25
+		var used := size
+		if l.size.x > 40.0 and wide > l.size.x:
+			used = int(size * l.size.x / wide)
+		if l.get_theme_font_size("font_size") != used:
+			l.add_theme_font_size_override("font_size", used), CONNECT_DEFERRED)
 	return l
 
 
@@ -288,6 +307,30 @@ func _splash() -> void:
 			show_page("menu"))
 
 
+## Layar memuat: menutupi permainan selama lintasan disiapkan.
+func _loading() -> void:
+	loading_screen = ColorRect.new()
+	loading_screen.color = Color(0.10, 0.50, 0.85)
+	loading_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	loading_screen.visible = false
+	var t := Theme.new()
+	t.default_font = font
+	loading_screen.theme = t
+	add_child(loading_screen)
+	var v := _column(loading_screen)
+	_space(v)
+	var logo := Art.make("logo", 300)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(logo)
+	_text(v, "Memuat...", 72, Color(1.0, 0.86, 0.2), NAVY, 700)
+	_text(v, "Lintasannya lagi disiapkan", 34)
+	_space(v)
+
+
+func show_loading(on: bool) -> void:
+	loading_screen.visible = on
+
+
 func start_splash() -> void:
 	show_page("splash")
 	var logo: Control = pages["splash"].get_child(1).get_child(0).get_child(1)
@@ -324,7 +367,7 @@ func _menu() -> void:
 		for c in row.get_children():
 			if c is Button:
 				c.custom_minimum_size.y = 70
-	menu_best = _text(v, "", 28)
+	menu_best = _fit(_text(v, "", 28), 28)
 	for c in rows[0].get_children():
 		if c is Button:
 			c.pressed.connect(func(): _show_best.call_deferred())
@@ -347,7 +390,7 @@ func _map_picker(parent: Node, color: Color, outline: Color) -> void:
 	var row := _row(parent, 12)
 	var back := _button(row, "<", BLUE, 40, 90)
 	back.custom_minimum_size.x = 96
-	var name_ := _text(row, "", 40, color, outline, 700)
+	var name_ := _fit(_text(row, "", 40, color, outline, 700), 40)
 	name_.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var next := _button(row, ">", BLUE, 40, 90)
 	next.custom_minimum_size.x = 96
@@ -410,7 +453,7 @@ func _fill_shop() -> void:
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 6)
 		p.add_child(box)
-		_text(box, it[2], 27, NAVY, Color(0, 0, 0, 0), 700)
+		_fit(_text(box, it[2], 27, NAVY, Color(0, 0, 0, 0), 700), 27)
 		var note: String = it[3]
 		if it[1] == "sekali":
 			note += " (punya %d)" % int(save.stock.get(it[0], 0))
@@ -482,7 +525,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.6.0", 24)
+	_text(v, "Versi 0.7.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -490,7 +533,9 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 	var row := _row(parent, 12)
 	var less := _button(row, "-", BLUE, 44, 84)
 	less.custom_minimum_size.x = 96
-	var shown := _text(row, "", 32, color, outline, 700)
+	# pilihan di kartu pengaturan ditulis dua baris: nama di atas, nilainya di bawah
+	var two := key.begins_with("sens") or key in ["cam_dist", "cam_follow", "assist"]
+	var shown := _fit(_text(row, "", 28 if two else 32, color, outline, 700), 28 if two else 32)
 	shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var more := _button(row, "+", BLUE, 44, 84)
 	more.custom_minimum_size.x = 96
@@ -509,7 +554,7 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 			word = ["Klasik", "Mahkota", "Gugur", "Ombak"][v]
 		elif key == "assist":
 			word = ["Mati", "Sebagian", "Penuh"][v]
-		shown.text = "%s: %s" % [label, word]
+		shown.text = ("%s\n%s" if two else "%s: %s") % [label, word]
 	steppers.append(paint)
 	paint.call()
 	var change := func(step: int):
@@ -536,9 +581,9 @@ func _hud() -> void:
 	stop.custom_minimum_size.x = 100
 	stop.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	stop.pressed.connect(func(): pause.emit(true))
-	lbl_status = _text(v, "", 34, Color.WHITE, NAVY, 700)
+	lbl_status = _fit(_text(v, "", 34, Color.WHITE, NAVY, 700), 34)
 	_space(v)
-	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
+	lbl_hint = _fit(_text(v, "", 44, Color.WHITE, NAVY, 700), 44)
 	# air naik dari bawah layar saat ombak sudah dekat
 	var fade := Gradient.new()
 	fade.set_color(0, Color(0.05, 0.45, 0.95, 0.0))
@@ -595,7 +640,7 @@ func _hud() -> void:
 		b.visible = false
 		arrows.append(b)
 
-	lbl_pop = _text(page, "", 72, Color(1.0, 0.89, 0.2), NAVY, 700)
+	lbl_pop = _fit(_text(page, "", 72, Color(1.0, 0.89, 0.2), NAVY, 700), 72)
 	lbl_pop.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	lbl_pop.visible = false
 
@@ -650,7 +695,8 @@ func set_racers(count: int, mine: int) -> void:
 	for i in bar_marks.size():
 		bar_marks[i].visible = i < count
 		bar_marks[i].add_theme_stylebox_override("panel", _box(colors[i], 15))
-		bar_marks[i].z_index = 1 if i == mine else 0
+		if i == mine:
+			bar_marks[i].move_to_front()
 
 
 func set_weapon(item: int, ink_time: float) -> void:
@@ -825,8 +871,8 @@ func _result() -> void:
 	var v := _column(page, 60)
 	_space(v)
 	var card := _card(v)
-	res_title = _text(card, "", 58, ORANGE, NAVY, 700)
-	res_text = _text(card, "", 32, NAVY, Color(0, 0, 0, 0), 600)
+	res_title = _fit(_text(card, "", 58, ORANGE, NAVY, 700), 58)
+	res_text = _fit(_text(card, "", 32, NAVY, Color(0, 0, 0, 0), 600), 32)
 	var row := _row(card)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(Art.make("coin", 64))

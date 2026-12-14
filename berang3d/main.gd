@@ -42,7 +42,10 @@ var sun_ref: DirectionalLight3D
 var flickers: Array = []
 var cam_x := 0.0
 var cam_h := 0.0
-var tumbling := {}           # nomor pembalap -> sisa waktu gerakan gedubrak
+const TUMBLE_TIME := 1.2
+var tumbling := {}           # nomor pembalap -> sisa waktu gerakan gagal salto
+var flip_angle := {}         # sudut badan terakhir saat salto (0 = tegak, positif = ke belakang)
+var tumble_from := {}        # sudut badan saat mendarat gagal
 var fall_view := 0.0         # kamera menengok ke bawah saat jatuh
 var cam_turn := 0.0          # arah jalan yang sedang diikuti kamera
 var snow: CPUParticles3D
@@ -55,6 +58,7 @@ var ui: CanvasLayer
 var net: Node
 var data: RefCounted
 var playing := false      # false = layar menu
+var loading := false      # lintasan sedang disiapkan
 var paused := false
 var ended := false
 var earned := 0
@@ -152,6 +156,19 @@ func _solo() -> void:
 
 
 func _start() -> void:
+	if loading:
+		return
+	loading = true
+	playing = false
+	var was := mode
+	ui.show_loading(true)
+	# tunggu layar memuat tergambar dulu, baru kerja beratnya
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if mode != was:    # sambungan putus saat memuat
+		loading = false
+		ui.show_loading(false)
+		return
 	if mode == "":
 		layout = randi()
 	_new_race(false)
@@ -159,6 +176,9 @@ func _start() -> void:
 		_use_stock()
 	playing = true
 	ui.show_page("hud")
+	await get_tree().process_frame    # gambar pertama lintasan baru
+	loading = false
+	ui.show_loading(false)
 
 
 ## Bantuan dari toko dipakai satu per balapan.
@@ -527,6 +547,7 @@ func _new_race(preview := true) -> void:
 
 	arrow_fingers.clear()
 	tumbling.clear()
+	flip_angle.clear()
 	stick_finger = -1
 	hold_dir = 0
 	paused = false
@@ -707,7 +728,10 @@ func _react_one(who: int, e: String) -> void:
 	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur", "beku", "tukar"] and who < otters.size():
 		gear.blast(who)
 	if e == "tumble":
-		tumbling[who] = 0.9
+		tumbling[who] = TUMBLE_TIME
+		tumble_from[who] = flip_angle.get(who, PI)
+		otters[who]["lie"] = 0.0
+		gear._puff(W.at(race.racers[who].d, race.racers[who].x, 0.4), 1.8)
 	if e == "keluar" and who != race.local:
 		ui.say("Satu tersingkir!" if race.kind == Race.Mode.GUGUR else "Ada yang kesapu!")
 	if who != race.local:
@@ -904,6 +928,10 @@ func _sync(dt: float) -> void:
 			gait = 2        # kaki menggapai-gapai
 		elif r.frozen > 0.0:
 			gait = 0
+		if r.flip >= 0.0 or r.falling > 0.0:
+			tumbling.erase(i)
+		elif tumbling.get(i, 0.0) > 0.0:    # gagal salto: badan tegak, diputar di bawah
+			gait = 0
 		W.pose(o, gait, r.speed, dt)
 		var riding: bool = race.phase == Race.Phase.RIDE and not r.air
 		sprays[i].emitting = riding and gait >= 2
@@ -913,6 +941,9 @@ func _sync(dt: float) -> void:
 		elif r.air and not trail_points[i].is_empty() and trail_points[i][-1] != null:
 			trail_points[i].append(null)
 		o["spin"].rotation.x = r.flip / Race.FLIP_TIME * TAU if r.flip >= 0.0 else 0.0
+		o["spin"].position.y = 0.8
+		if r.flip >= 0.0:    # badan sedang telungkup, jadi sudutnya tertinggal seperempat putaran
+			flip_angle[i] = r.flip / Race.FLIP_TIME * TAU - PI / 2.0
 		var bubble: MeshInstance3D = o["bubble"]
 		bubble.visible = r.bubble > 0.0 or race.phase == Race.Phase.AIM
 		var k: float = 0.45 + r.bubble * 0.55 if r.bubble > 0.0 else 0.02
@@ -923,11 +954,9 @@ func _sync(dt: float) -> void:
 		if r.falling > 0.0:    # berguling selama jatuh
 			root.rotation.x = t * 5.0
 			root.rotation.z = sin(t * 4.0) * 0.6
-		if tumbling.get(i, 0.0) > 0.0:    # gagal salto: terguling lalu bangun lagi
+		if tumbling.get(i, 0.0) > 0.0:
 			tumbling[i] -= dt
-			var left: float = clampf(tumbling[i] / 0.9, 0.0, 1.0)
-			root.rotation.z += sin(left * TAU * 2.0) * 1.3 * left
-			root.position.y += absf(sin(left * PI * 3.0)) * 0.7 * left
+			_tumble_pose(o, tumble_from[i], 1.0 - clampf(tumbling[i] / TUMBLE_TIME, 0.0, 1.0))
 		root.visible = (playing or i == race.local) and not r.out and (r.ghost <= 0.0 or r.falling > 0.0 or fmod(t * 7.0, 1.0) < 0.55)
 		if not playing:
 			root.rotation = Vector3(0, PI + sin(t * 0.8) * 0.35, 0)
@@ -980,6 +1009,30 @@ func _sync(dt: float) -> void:
 		cam.fov = 62.0
 	gear.update(t)
 	_texts()
+
+
+## Gagal salto: ambruk sesuai sampai mana putarannya, tertancap sebentar, lalu bangun.
+## Sudut 0 = tegak, 90 = telentang, 180 = kepala di bawah, -90 atau 270 = tengkurap.
+func _tumble_pose(o: Dictionary, from: float, p: float) -> void:
+	var a := wrapf(rad_to_deg(from), -90.0, 270.0)
+	var rest := 270.0                       # hampir selesai berputar: nyungsep muka
+	if a < -20.0:
+		rest = -90.0                        # baru mulai: jatuh tengkurap
+	elif a < 135.0:
+		rest = 90.0                         # jatuh telentang
+	elif a < 230.0:
+		rest = 180.0                        # kepala menancap di salju
+	var up := 0.0 if rest < 100.0 else 360.0
+	var angle := lerpf(a, rest, ease(clampf(p / 0.12, 0.0, 1.0), 0.5))
+	if p > 0.62:
+		angle = lerpf(rest, up, smoothstep(0.62, 1.0, p))
+	var tilt := absf(wrapf(angle, -180.0, 180.0))
+	var lift := lerpf(0.0, -0.25, tilt / 90.0) if tilt <= 90.0 else lerpf(-0.25, 0.3, (tilt - 90.0) / 90.0)
+	o["spin"].rotation.x = deg_to_rad(angle)
+	o["spin"].position.y = 0.8 + lift
+	if rest == 180.0 and p < 0.62:          # kaki menendang-nendang di udara
+		for i in 2:
+			o["legs"][i].rotation.x = sin(p * 55.0 + i * PI) * 0.55
 
 
 ## Jejak di salju: jalan/lari = tapak kaki kiri-kanan, meluncur = satu jalur lebar bekas perut.
@@ -1056,7 +1109,7 @@ func _shots() -> void:
 	ui.show_page("shop")
 	await get_tree().create_timer(0.6).timeout
 	_save("shot_2.png")
-	_start()
+	await _start()
 	await _frames(20)
 	await get_tree().create_timer(0.3).timeout
 	_save("shot_hitung.png")
@@ -1120,7 +1173,7 @@ func _shots() -> void:
 	for m in Maps.LIST.size():
 		data.map = m
 		_menu()
-		_start()
+		await _start()
 		race.go()
 		var spot := 0
 		for ahead in [-16.0, 30.0]:
