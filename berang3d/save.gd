@@ -17,6 +17,11 @@ var sound := true
 var music := true
 var vibrate := true
 var map := 0
+var ctrl := 0          # 0 = geser jari, 1 = tombol panah
+var sens := 3          # 1..5
+var cam_dist := 3      # 1..5
+var cam_follow := 3    # 1..5
+var bots := 3          # lawan komputer saat main sendiri
 
 
 func load_file() -> void:
@@ -33,13 +38,19 @@ func load_file() -> void:
 	music = bool(d.get("music", true))
 	vibrate = bool(d.get("vibrate", true))
 	map = clampi(int(d.get("map", 0)), 0, 4)
+	ctrl = clampi(int(d.get("ctrl", 0)), 0, 1)
+	sens = clampi(int(d.get("sens", 3)), 1, 5)
+	cam_dist = clampi(int(d.get("cam_dist", 3)), 1, 5)
+	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
+	bots = clampi(int(d.get("bots", 3)), 0, 4)
 
 
 func write_file() -> void:
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
-				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map}))
+				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
+				"ctrl": ctrl, "sens": sens, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots}))
 
 
 func buy(id: String) -> bool:

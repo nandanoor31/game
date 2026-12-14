@@ -69,7 +69,7 @@ func _init() -> void:
 		for n in 60 * 200:
 			idle.step(1.0 / 60.0)
 			idle.events.clear()
-		check(idle.player.lives <= 2, "peta %d: diam saja akan menabrak (nyawa %d, cabang %d)" % [m, idle.player.lives, Race.forks.size()])
+		check(idle.player.lives < 5, "peta %d: diam saja tidak bisa lolos begitu saja (nyawa %d, cabang %d)" % [m, idle.player.lives, Race.forks.size()])
 	var bad := 0
 	for seed_ in 40:
 		Race.layout = seed_ + 100
@@ -88,6 +88,55 @@ func _init() -> void:
 	check(good.phase == Race.Phase.DONE, "pemain yang mengejar panah kuning tamat (nyawa %d, posisi %d, %.0f detik, tetesan %d)" % [good.lives, good.rank, good.time, good.drops])
 	var lazy := play(false)
 	check(lazy.lives < 5, "tanpa mengejar panah, ada risiko (nyawa %d)" % lazy.lives)
+
+	var edge := Race.new(1, 0, 0, 1)
+	edge.go()
+	edge.rocks = []
+	Race.forks = []
+	edge.player.x = 13.0
+	edge.player.target = 13.0
+	for n in 60 * 8:
+		edge.step(1.0 / 60.0)
+	check(edge.player.lives == 5, "menempel di pinggir tidak mengurangi nyawa (nyawa %d)" % edge.player.lives)
+	var line := Race.new(1, 0, 0, 0)
+	line.go()
+	line.rocks = []
+	line.player.d = 100.0
+	var world_x: float = line.player.x + Race.bend(line.player.d)
+	var drift := 0.0
+	for n in 60 * 4:
+		line.step(1.0 / 60.0)
+		if absf(line.player.x) < 12.9:
+			drift = maxf(drift, absf(line.player.x + Race.bend(line.player.d) - world_x))
+		else:
+			break
+	check(drift < 0.05, "tanpa dibelokkan, jalurnya lurus (geser %.2f m)" % drift)
+	var fell := Race.new(1, 1, 0, 0)
+	fell.go()
+	fell.player.d = Race.GAPS[0] + 10.0
+	fell._fall(0)
+	check(fell.player.d > Race.GAPS[0] + Race.GAP_LEN and fell.player.ghost >= 3.0 and fell.player.speed < 20.0, "kecebur: lanjut di seberang, pelan, kedip 3 detik")
+	fell._hit(0, "petir")
+	check(fell.player.stun == 0.0, "saat kedip tidak bisa diserang")
+	var close := 0
+	for seed_ in 10:
+		Race.layout = seed_ + 500
+		for m in 5:
+			var b: Array = Race.new(1, 0, 0, m).boosts.duplicate()
+			b.sort_custom(func(a, c): return a[0] < c[0])
+			for i in range(1, b.size()):
+				if b[i][0] - b[i - 1][0] <= 80.0 and b[i][0] > b[i - 1][0] - 1000.0:
+					close += 1
+	Race.layout = 1
+	check(close == 0, "tidak ada panah turbo berurutan dekat (%d)" % close)
+	var btn := Race.new(1, 0, 0, 0)
+	btn.go()
+	btn.player.push = 10.0
+	for n in 30:
+		btn.step(1.0 / 60.0)
+	check(absf(btn.player.x - 5.0) < 0.3, "tombol panah menggeser sesuai lama ditekan (%.1f m)" % btn.player.x)
+	var four := Race.new(1, 4)
+	check(four.racers.size() == 5, "bisa lawan 4 komputer")
 
 	var r := Race.new()
 	r.phase = Race.Phase.RIDE

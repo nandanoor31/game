@@ -43,6 +43,8 @@ class Racer:
 	var flip := -1.0
 	var safe := 0.0
 	var vx := 0.0
+	var push := 0.0         # tombol panah ditekan: laju ke samping
+	var ghost := 0.0        # habis kecebur: kedip-kedip, tidak bisa diserang
 	var human := false
 	var lives := 5
 	var drops := 0
@@ -108,7 +110,7 @@ func _init(human_count := 1, bots := 3, mine := 0, map := 0) -> void:
 		h.x = places[i]
 		h.target = h.x
 		racers.append(h)
-	var bot_places: Array = [-8.0, 8.0, -12.0] if humans == 2 else [-5.0, 5.0, -10.0]
+	var bot_places: Array = [-8.0, 8.0, -12.0] if humans == 2 else [-5.0, 5.0, -10.0, 10.0]
 	for i in bots:
 		var r := Racer.new()
 		r.x = bot_places[i]
@@ -234,18 +236,20 @@ func _crash(i: int, away: float) -> void:
 			_lose(i, "hit")
 
 
-func _walls(i: int) -> void:
+func _walls(i: int, before: float) -> void:
 	var r := racers[i]
 	if r.h > 1.5:
 		return
+	# nyawa berkurang hanya kalau menabrak ujung pulau dari depan; menempel di pinggir aman
+	for f in forks:
+		var post: float = f[0] + 2.0
+		if before < post and r.d >= post and absf(r.x) < 2.0:
+			_crash(i, 1.0 if r.x >= 0.0 else -1.0)
 	var w := island(r.d)
 	if w > 0.3 and absf(r.x) < w + 0.7:
 		var side := 1.0 if r.x >= 0.0 else -1.0
 		r.x = side * (w + 0.7)
 		r.target = r.x
-		_crash(i, side)
-	elif r.human and absf(r.x) >= HALF - 0.05:
-		_crash(i, -signf(r.x))
 
 
 func _build() -> void:
@@ -302,6 +306,20 @@ func _build() -> void:
 				boxes.append([at_d, x, 0.0])
 		at_d += 135.0
 	_clear_forks()
+	_space_boosts()
+
+
+## Panah turbo tidak boleh berurutan dekat; panah jurang diutamakan.
+func _space_boosts() -> void:
+	var keep: Array = []
+	for gl in gap_lanes:
+		keep.append([gl[0] - 34.0, gl[1]])
+	boosts.sort_custom(func(a, b): return a[0] < b[0])
+	for b in boosts:
+		if keep.all(func(k): return absf(k[0] - b[0]) > 80.0):
+			keep.append(b)
+	boosts = keep
+
 
 static func in_gap(d: float) -> bool:
 	for g in GAPS:
@@ -394,7 +412,7 @@ func use(i := -1) -> bool:
 			r.boost = 2.2
 		Item.TINTA:
 			for k in racers.size():
-				if k != who and not racers[k].stopped() and racers[k].shield <= 0.0:
+				if k != who and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
 					if racers[k].human:
 						racers[k].ink = 3.5
 						events.append([k, "tinta"])
@@ -424,7 +442,7 @@ func _shot(what: int, d: float, x: float, who: int, target: int, life: float) ->
 ## Kena serangan: perisai menahan, gelembung pecah, selain itu melambat.
 func _hit(k: int, why: String) -> void:
 	var r := racers[k]
-	if r.stopped():
+	if r.stopped() or r.ghost > 0.0:
 		return
 	if r.shield > 0.0:
 		events.append([k, "tahan"])
@@ -473,7 +491,7 @@ func _weapons(dt: float) -> void:
 		var gone: bool = s[6] <= 0.0
 		for k in racers.size():
 			var r := racers[k]
-			if k == s[4] or r.stopped():
+			if k == s[4] or r.stopped() or r.ghost > 0.0:
 				continue
 			if absf(r.d - s[2]) < 2.2 and absf(r.x - s[3]) < 1.9:
 				_hit(k, "rudal" if s[1] == Item.RUDAL else "batu")
@@ -485,7 +503,7 @@ func _weapons(dt: float) -> void:
 	for p in traps.duplicate():
 		for k in racers.size():
 			var r := racers[k]
-			if r.stopped() or r.air or absf(r.d - p[2]) > 1.5 or absf(r.x - p[3]) > 1.8:
+			if r.stopped() or r.air or r.ghost > 0.0 or absf(r.d - p[2]) > 1.5 or absf(r.x - p[3]) > 1.8:
 				continue
 			_hit(k, "pisang" if p[1] == Item.PISANG else "lumpur")
 			traps.erase(p)
@@ -578,7 +596,9 @@ func _think(i: int) -> void:
 ## Gerak ke samping; dipakai juga oleh HP tamu supaya setirnya terasa langsung.
 static func slide(r: Racer, dt: float) -> void:
 	var old_x := r.x
-	var reach := 12.0 if r.human else 8.0
+	var reach := 16.0 if r.human else 8.0
+	if r.push != 0.0:
+		r.target = clampf(r.x + r.push / 9.0, -HALF, HALF)
 	var steer_v := clampf((r.target - r.x) * (9.0 if r.human else 6.0), -reach, reach)
 	if r.slip > 0.0:    # tergelincir: setir tidak menurut
 		steer_v = sin(r.slip * 11.0) * 12.0
@@ -597,6 +617,7 @@ func _move(i: int, dt: float) -> void:
 	if not r.human:
 		_think(i)
 	r.safe = maxf(0.0, r.safe - dt)
+	r.ghost = maxf(0.0, r.ghost - dt)
 	r.bump_wait = maxf(0.0, r.bump_wait - dt)
 	r.boost = maxf(0.0, r.boost - dt)
 	r.hurt = maxf(0.0, r.hurt - dt)
@@ -611,13 +632,15 @@ func _move(i: int, dt: float) -> void:
 		cruise = 26.0 + clampf((_leader() - r.d) * 0.12, -4.0, 6.0)
 	if r.stun > 0.0:
 		cruise = 14.0
+	if r.ghost > 0.0:
+		cruise = 16.0
 	if not r.air:
 		r.speed += (cruise - r.speed) * minf(1.0, dt * 0.5)
 	var before := r.d
 	r.d += r.speed * dt
 	if r.human:
 		_drift(r, before)
-	_walls(i)
+	_walls(i, before)
 
 	if r.flip >= 0.0:
 		r.flip += dt
@@ -698,14 +721,18 @@ func _fall(i: int) -> void:
 	var r := racers[i]
 	for g in GAPS:
 		if r.d > g - 5.0 and r.d < g + GAP_LEN + 12.0:
-			r.d = g - 95.0
+			r.d = g + GAP_LEN + 4.0     # lanjut di seberang jurang
 			break
 	r.h = 0.0
 	r.vy = 0.0
 	r.air = false
 	r.flip = -1.0
-	r.speed = 26.0
-	r.safe = 1.5
+	r.speed = 16.0
+	r.safe = 3.0
+	r.ghost = 3.0
+	r.knock = 0.0
+	r.x = clampf(r.x, -9.0, 9.0)
+	r.target = r.x
 	r.bubble = 0.0
 	if r.human:
 		_lose(i, "fall")
@@ -723,7 +750,7 @@ func _bump() -> void:
 		for j in range(i + 1, racers.size()):
 			var a := racers[i]
 			var b := racers[j]
-			if a.stopped() or b.stopped():
+			if a.stopped() or b.stopped() or a.ghost > 0.0 or b.ghost > 0.0:
 				continue
 			var dx := b.x - a.x
 			var dd := b.d - a.d
@@ -781,7 +808,7 @@ func pack() -> Array:
 	for r in racers:
 		out.append([r.d, r.x, r.h, r.vy, r.vx, r.speed, r.bubble, r.air, r.boost, r.flip,
 				r.lives, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
-				r.item, r.stun, r.slip, r.shield, r.ink])
+				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost])
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
@@ -821,6 +848,7 @@ func unpack(data: Array) -> void:
 		r.slip = v[19]
 		r.shield = v[20]
 		r.ink = v[21]
+		r.ghost = v[22]
 	for i in mini(data[3].size(), boxes.size()):
 		boxes[i][2] = data[3][i]
 	shots = data[4]

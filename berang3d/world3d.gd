@@ -156,10 +156,11 @@ static func cliffs(parent: Node3D) -> void:
 		for i in 18:
 			add(parent, box(rng.randf_range(2, 7), 0.1, 0.5), Color(th["water"]).lightened(0.6),
 					Vector3(rng.randf_range(-40, 40) + Race.bend(mid), y + 0.3, -(mid + rng.randf_range(-10, 10))))
-		for i in 3:
-			var mist := add(parent, box(120, 0.05, Race.GAP_LEN - 2.0), Color(th["fog"], 0.16),
-					Vector3(Race.bend(mid), y + 4.0 + i * 3.0, -mid))
-			mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# satu lapis kabut saja: lapisan bertumpuk membuat HP tersendat saat melayang di atas jurang
+		var sheet := PlaneMesh.new()
+		sheet.size = Vector2(120, Race.GAP_LEN - 2.0)
+		var mist := add(parent, sheet, Color(th["fog"], 0.3), Vector3(Race.bend(mid), y + 7.0, -mid))
+		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Pulau pemisah dua cabang jalan.

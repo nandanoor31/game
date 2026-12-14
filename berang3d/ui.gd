@@ -18,7 +18,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 2
+const BUILD := 3
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -29,6 +29,9 @@ var pages := {}
 var current := ""
 var font: FontVariation
 var update_url := ""
+const APK_BARU := "user://berang-baru.apk"
+var unduhan: HTTPRequest
+var apk_siap := false
 
 var menu_coins: Label
 var menu_best: Label
@@ -58,6 +61,10 @@ var bot_choice := 0
 var room_list: VBoxContainer
 var join_note: Label
 var weapon: Button
+var arrows: Array = []       # [kiri, kanan]
+var arrow_gap: Control
+var settings_from := "menu"
+var steppers: Array = []
 var weapon_icon: Control
 var weapon_name: Label
 var weapon_now := 0
@@ -93,7 +100,11 @@ func setup(data: RefCounted) -> void:
 
 
 func show_page(name: String) -> void:
+	if name == "settings" and current in ["menu", "pause"]:
+		settings_from = current
 	current = name
+	for s in steppers:
+		s.call()
 	for k in pages:
 		pages[k].visible = k == name or (k == "hud" and name in ["pause", "result"])
 	if name == "menu":
@@ -290,8 +301,9 @@ func _menu() -> void:
 	sub.add_theme_constant_override("line_spacing", -20)
 	_space(v)
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
-	btn_update.pressed.connect(func(): OS.shell_open(update_url))
+	btn_update.pressed.connect(_unduh_atau_pasang)
 	_map_picker(v, Color.WHITE, NAVY)
+	_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY)
 	menu_best = _text(v, "", 30)
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
@@ -299,9 +311,12 @@ func _menu() -> void:
 	var beat := create_tween().set_loops()
 	beat.tween_property(go, "scale", Vector2(1.04, 1.04), 0.6).set_trans(Tween.TRANS_SINE)
 	beat.tween_property(go, "scale", Vector2.ONE, 0.6).set_trans(Tween.TRANS_SINE)
-	var duo := _button(v, "Main Bareng", GREEN, 42, 112)
+	var pair := _row(v, 16)
+	var duo := _button(pair, "Main Bareng", GREEN, 36, 108)
+	duo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	duo.pressed.connect(func(): show_together(""))
-	var shop := _button(v, "Toko", BLUE, 38, 104)
+	var shop := _button(pair, "Toko", BLUE, 36, 108)
+	shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop.pressed.connect(func(): show_page("shop"))
 
 
@@ -387,10 +402,50 @@ func _settings() -> void:
 			save.write_file()
 			paint.call()
 			settings_changed.emit())
+	var mode := _button(card, "", ORANGE, 32, 88)
+	var paint_mode := func(): mode.text = "Kontrol: %s" % ("Tombol panah" if save.ctrl == 1 else "Geser jari")
+	steppers.append(paint_mode)
+	paint_mode.call()
+	mode.pressed.connect(func():
+		save.ctrl = 1 - save.ctrl
+		save.write_file()
+		paint_mode.call())
+	_stepper(card, "sens", "Sensitif belok", 1, 5, NAVY, Color(0, 0, 0, 0))
+	_stepper(card, "cam_dist", "Jarak kamera", 1, 5, NAVY, Color(0, 0, 0, 0))
+	_stepper(card, "cam_follow", "Kamera ikut", 1, 5, NAVY, Color(0, 0, 0, 0))
 	var back := _button(card, "Sip, kembali", BLUE)
-	back.pressed.connect(func(): show_page("menu"))
+	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.2.0", 24)
+	_text(v, "Versi 0.3.0", 24)
+
+
+## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
+func _stepper(parent: Node, key: String, label: String, low: int, high: int, color: Color, outline: Color) -> void:
+	var row := _row(parent, 12)
+	var less := _button(row, "-", BLUE, 44, 84)
+	less.custom_minimum_size.x = 96
+	var shown := _text(row, "", 32, color, outline, 700)
+	shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var more := _button(row, "+", BLUE, 44, 84)
+	more.custom_minimum_size.x = 96
+	var paint := func():
+		var v: int = save.get(key)
+		var word := str(v)
+		if key == "sens":
+			word = ["Sangat pelan", "Pelan", "Sedang", "Cepat", "Sangat cepat"][v - 1]
+		elif key == "cam_dist":
+			word = ["Sangat dekat", "Dekat", "Sedang", "Jauh", "Sangat jauh"][v - 1]
+		elif key == "cam_follow":
+			word = ["Sangat lambat", "Lambat", "Sedang", "Cepat", "Sangat cepat"][v - 1]
+		shown.text = "%s: %s" % [label, word]
+	steppers.append(paint)
+	paint.call()
+	var change := func(step: int):
+		save.set(key, clampi(save.get(key) + step, low, high))
+		save.write_file()
+		paint.call()
+	less.pressed.connect(func(): change.call(-1))
+	more.pressed.connect(func(): change.call(1))
 
 
 func _hud() -> void:
@@ -411,6 +466,22 @@ func _hud() -> void:
 	stop.pressed.connect(func(): pause.emit(true))
 	_space(v)
 	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
+	arrow_gap = Control.new()
+	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	arrow_gap.custom_minimum_size.y = 210
+	arrow_gap.visible = false
+	v.add_child(arrow_gap)
+	for side in [-1, 1]:
+		var b := _button(page, "<" if side < 0 else ">", BLUE, 90, 190)
+		b.set_anchors_preset(Control.PRESET_BOTTOM_LEFT if side < 0 else Control.PRESET_BOTTOM_RIGHT)
+		b.offset_left = 36 if side < 0 else -266
+		b.offset_right = 266 if side < 0 else -36
+		b.offset_top = -240
+		b.offset_bottom = -50
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.modulate.a = 0.8
+		b.visible = false
+		arrows.append(b)
 
 	lbl_pop = _text(page, "", 72, Color(1.0, 0.89, 0.2), NAVY, 700)
 	lbl_pop.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -428,8 +499,8 @@ func _hud() -> void:
 	weapon.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	weapon.offset_left = -220
 	weapon.offset_right = -40
-	weapon.offset_top = -430
-	weapon.offset_bottom = -250
+	weapon.offset_top = -470
+	weapon.offset_bottom = -290
 	weapon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	weapon.visible = false
 	weapon_icon = Art.make("w1", 104)
@@ -488,6 +559,21 @@ func set_weapon(item: int, ink_time: float) -> void:
 	weapon_now = item
 
 
+func set_arrows(shown: bool, pressed: int) -> void:
+	arrow_gap.visible = shown
+	for i in 2:
+		arrows[i].visible = shown
+		arrows[i].modulate.a = 1.0 if pressed == i * 2 - 1 else 0.7
+
+
+## -1 = panah kiri, 1 = panah kanan, 0 = bukan tombol panah.
+func arrow_hit(pos: Vector2) -> int:
+	for i in arrows.size():
+		if arrows[i].visible and arrows[i].get_global_rect().grow(36).has_point(pos):
+			return i * 2 - 1
+	return 0
+
+
 func weapon_hit(pos: Vector2) -> bool:
 	return weapon.visible and weapon.get_global_rect().grow(20).has_point(pos)
 
@@ -539,6 +625,7 @@ func _pause() -> void:
 	var card := _card(v)
 	_text(card, "Jeda dulu", 60, NAVY, Color(0, 0, 0, 0), 700)
 	_button(card, "Lanjut", ORANGE).pressed.connect(func(): pause.emit(false))
+	_button(card, "Atur kontrol & kamera", BLUE, 32).pressed.connect(func(): show_page("settings"))
 	_button(card, "Ulangi", BLUE).pressed.connect(func(): replay.emit())
 	_button(card, "Ke menu", BLUE).pressed.connect(func(): to_menu.emit())
 	_space(v)
@@ -579,11 +666,56 @@ func _check_update() -> void:
 		if code != 200:
 			return
 		var data = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and int(data.get("build", 0)) <= BUILD and FileAccess.file_exists(APK_BARU):
+			DirAccess.remove_absolute(APK_BARU) # sisa unduhan yang sudah terpasang
 		if data is Dictionary and int(data.get("build", 0)) > BUILD:
 			update_url = str(data.get("url", ""))
 			if current == "menu":
 				btn_update.visible = true)
 	http.request(UPDATE_JSON)
+
+
+## Unduh APK di dalam game (tanpa browser), lalu buka pemasang Android.
+func _unduh_atau_pasang() -> void:
+	if apk_siap:
+		_pasang()
+		return
+	if unduhan != null:
+		return
+	unduhan = HTTPRequest.new()
+	unduhan.download_file = APK_BARU + ".part"
+	unduhan.use_threads = true
+	unduhan.download_chunk_size = 262144
+	add_child(unduhan)
+	unduhan.request_completed.connect(_unduhan_selesai)
+	btn_update.text = "Mengunduh..."
+	if unduhan.request(update_url) != OK:
+		_unduhan_selesai(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
+		return
+	var jam := Timer.new()
+	jam.wait_time = 0.2
+	jam.autostart = true
+	unduhan.add_child(jam)
+	jam.timeout.connect(func():
+		var total := unduhan.get_body_size()
+		if total > 0:
+			btn_update.text = "Mengunduh %d%%" % int(100.0 * unduhan.get_downloaded_bytes() / total))
+
+
+func _unduhan_selesai(hasil: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+	unduhan.queue_free()
+	unduhan = null
+	if hasil != HTTPRequest.RESULT_SUCCESS or code != 200 or DirAccess.rename_absolute(APK_BARU + ".part", APK_BARU) != OK:
+		btn_update.text = "Gagal, ketuk untuk ulang"
+		return
+	apk_siap = true
+	_pasang()
+
+
+func _pasang() -> void:
+	btn_update.text = "Pasang versi baru"
+	if OS.get_name() == "Android":
+		OS.shell_open(ProjectSettings.globalize_path(APK_BARU))
 
 
 # ---------- main bareng ----------
