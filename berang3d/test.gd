@@ -115,7 +115,13 @@ func _init() -> void:
 	fell.go()
 	fell.player.d = Race.GAPS[0] + 10.0
 	fell._fall(0)
-	check(fell.player.d > Race.GAPS[0] + Race.GAP_LEN and fell.player.ghost >= 3.0 and fell.player.speed < 20.0, "kecebur: lanjut di seberang, pelan, kedip 3 detik")
+	check(fell.player.falling > 2.0 and fell.player.d < Race.GAPS[0] + Race.GAP_LEN, "kecebur: jatuh dulu, belum pindah")
+	var lowest := 0.0
+	for n in int(60 * Race.FALL_TIME) + 2:
+		fell.step(1.0 / 60.0)
+		lowest = minf(lowest, fell.player.h)
+	check(lowest < -18.0, "jatuhnya kelihatan sampai dasar (%.0f m)" % lowest)
+	check(fell.player.d > Race.GAPS[0] + Race.GAP_LEN and fell.player.ghost > 2.8 and fell.player.speed < 20.0, "lalu muncul di seberang, pelan, kedip 3 detik")
 	fell._hit(0, "petir")
 	check(fell.player.stun == 0.0, "saat kedip tidak bisa diserang")
 	var close := 0
@@ -137,6 +143,53 @@ func _init() -> void:
 	check(absf(btn.player.x - 5.0) < 0.3, "tombol panah menggeser sesuai lama ditekan (%.1f m)" % btn.player.x)
 	var four := Race.new(1, 4)
 	check(four.racers.size() == 5, "bisa lawan 4 komputer")
+
+	var finish := []
+	for lv in 3:
+		var race_ := Race.new(1, 3, 0, 0)
+		race_.level = lv
+		race_.go()
+		for n in 60 * 200:
+			race_.player.d = minf(race_.player.d, Race.LENGTH - 20.0)
+			race_.player.lives = 5
+			race_.step(1.0 / 60.0)
+			if race_.racers.slice(1).any(func(b): return b.finish > 0.0):
+				break
+		finish.append(race_.time)
+	check(finish[0] > finish[1] and finish[1] > finish[2], "musuh mudah > sedang > sulit (finis %.0f / %.0f / %.0f detik)" % finish)
+
+	var helped := Race.new(1, 0, 0, 0)
+	helped.go()
+	helped.rocks = []
+	Race.forks = []
+	helped.player.assist = 1.0
+	helped.player.d = 100.0
+	for n in 60 * 5:
+		helped.step(1.0 / 60.0)
+	check(absf(helped.player.x) < 0.05, "bantuan penuh: ikut jalan sendiri (%.2f m)" % helped.player.x)
+	var Save = load("res://save.gd")
+	var s = Save.new()
+	var keep := FileAccess.get_file_as_string(Save.PATH)
+	s.coins = 1000
+	check(s.buy("s_turbo") and s.buy("s_turbo") and s.stock["s_turbo"] == 2 and s.coins == 900, "toko: barang sekali pakai bisa dibeli berkali-kali")
+	check(s.take_stock() == ["s_turbo"] and s.stock["s_turbo"] == 1, "toko: terpakai satu per balapan")
+	check(s.buy("mahkota") == false and s.buy("topi_pesta") and not s.buy("topi_pesta") and s.look["topi"] == "topi_pesta", "toko: topi dibeli sekali dan langsung dipakai")
+	s.equip("topi_pesta")
+	check(s.look["topi"] == "", "toko: topi bisa dilepas")
+	if keep != "":
+		FileAccess.open(Save.PATH, FileAccess.WRITE).store_string(keep)
+
+	var acro := Race.new(1, 0, 0, 0)
+	acro.go()
+	acro.player.d = 100.0
+	acro.player.air = true
+	acro.player.h = 8.0
+	acro.player.vy = 8.0
+	acro.player.speed = 27.0
+	check(acro.flip(), "salto bisa dimulai saat melayang")
+	for n in int(60 * Race.FLIP_TIME) + 2:
+		acro.step(1.0 / 60.0)
+	check(acro.player.speed >= 40.0 and acro.player.boost > 0.0, "salto berhasil dapat turbo (laju %.0f)" % acro.player.speed)
 
 	var r := Race.new()
 	r.phase = Race.Phase.RIDE

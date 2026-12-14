@@ -25,6 +25,11 @@ const RAMP_LEN := 7.0
 const RAMP_H := 2.4
 const GRAV := 22.0
 const FLIP_TIME := 0.6
+const FALL_TIME := 2.6     # lama proses jatuh sebelum muncul di seberang
+const BOT_SPEED := [23.0, 26.0, 28.5]   # tingkat musuh: mudah, sedang, sulit
+const BOT_SLOW := [-6.0, -4.0, -2.0]    # seberapa mau menunggu pemain
+const BOT_CHASE := [1.0, 6.0, 8.0]      # seberapa keras mengejar kalau tertinggal
+const BOT_THINK := [2.5, 1.0, 0.45]     # lama mikir sebelum pakai senjata
 const WAIT_LAST := 20.0     # sisa waktu untuk pemain kedua setelah yang pertama finis
 
 
@@ -45,6 +50,9 @@ class Racer:
 	var vx := 0.0
 	var push := 0.0         # tombol panah ditekan: laju ke samping
 	var ghost := 0.0        # habis kecebur: kedip-kedip, tidak bisa diserang
+	var assist := 0.0       # bantuan belok: 0 = tidak ikut jalan, 1 = ikut penuh
+	var head_start := false # pakai "Turbo Start" dari toko
+	var falling := 0.0      # sedang jatuh ke jurang
 	var human := false
 	var lives := 5
 	var drops := 0
@@ -65,6 +73,7 @@ class Racer:
 		return finish > 0.0 or (human and lives <= 0)
 
 
+var level := 1              # tingkat musuh 0..2
 var phase := Phase.AIM    # AIM = masih hitung mundur
 var count := 3.0
 var time := 0.0
@@ -340,7 +349,11 @@ func ramp_height(d: float, x: float) -> float:
 func go() -> void:
 	for k in racers.size():
 		var other := racers[k]
-		other.speed = 34.0 if other.human else 26.0 + k - humans
+		other.speed = 34.0 if other.human else BOT_SPEED[level] + k - humans
+	for other in racers:
+		if other.head_start:
+			other.speed = 50.0
+			other.boost = 3.0
 	count = 0.0
 	phase = Phase.RIDE
 
@@ -351,7 +364,7 @@ func steer(dx: float, i := -1) -> void:
 
 func flip(i := -1) -> bool:
 	var r: Racer = player if i < 0 else racers[i]
-	if phase != Phase.RIDE or not r.air or r.flip >= 0.0 or r.stopped():
+	if phase != Phase.RIDE or not r.air or r.falling > 0.0 or r.flip >= 0.0 or r.stopped():
 		return false
 	r.flip = 0.0
 	return true
@@ -384,7 +397,7 @@ func position_now() -> int:
 func use(i := -1) -> bool:
 	var who := local if i < 0 else i
 	var r := racers[who]
-	if phase != Phase.RIDE or r.item == Item.NONE or r.stopped():
+	if phase != Phase.RIDE or r.item == Item.NONE or r.stopped() or r.falling > 0.0:
 		return false
 	var what := r.item
 	r.item = Item.NONE
@@ -468,12 +481,12 @@ func _weapons(dt: float) -> void:
 			continue
 		for k in racers.size():
 			var r := racers[k]
-			if r.stopped() or absf(b[0] - r.d) > 1.8 or absf(b[1] - r.x) > 2.0 or r.h > 3.0:
+			if r.stopped() or r.falling > 0.0 or absf(b[0] - r.d) > 1.8 or absf(b[1] - r.x) > 2.0 or r.h > 3.0:
 				continue
 			b[2] = 3.0
 			if r.item == Item.NONE:
 				r.item = _lucky(k)
-				r.think = rng.randf_range(0.8, 3.0)
+				r.think = rng.randf_range(0.8, 3.0) * BOT_THINK[level]
 				events.append([k, "dapat"])
 			break
 	for k in range(humans, racers.size()):
@@ -572,15 +585,19 @@ func _think(i: int) -> void:
 	var r := racers[i]
 	var n := i - humans
 	var want := sin(time * 0.6 + n * 2.1) * 8.0
-	if n == 0:
+	if n == 0 and level > 0:
 		for k in humans:
 			if absf(r.d - racers[k].d) < 8.0:
 				want = racers[k].x
+	if level == 2:    # musuh sulit ikut mengejar panah turbo
+		for b in boosts:
+			if b[0] - r.d > 0.0 and b[0] - r.d < 40.0 and absf(b[1] - r.x) < 9.0:
+				want = b[1]
 	if r.item == Item.NONE:
 		for b in boxes:
 			if b[2] <= 0.0 and b[0] - r.d > 0.0 and b[0] - r.d < 14.0 and absf(b[1] - r.x) < 6.0:
 				want = b[1]
-	for k in rocks:
+	for k in ([] if level == 0 and n % 2 == 0 else rocks):   # musuh mudah suka menabrak
 		var ahead: float = k[0] - r.d
 		if ahead > 0.0 and ahead < 18.0 and absf(k[1] - want) < k[2] + 1.6:
 			want = k[1] + (4.0 if want >= k[1] else -4.0)
@@ -625,11 +642,14 @@ func _move(i: int, dt: float) -> void:
 	r.slip = maxf(0.0, r.slip - dt)
 	r.shield = maxf(0.0, r.shield - dt)
 	r.ink = maxf(0.0, r.ink - dt)
+	if r.falling > 0.0:
+		_sink(i, dt)
+		return
 	slide(r, dt)
 	var cruise := 22.0 + 5.0 * r.bubble
 	if not r.human:
 		# sedikit karet gelang supaya selalu ada lawan di dekat pemain
-		cruise = 26.0 + clampf((_leader() - r.d) * 0.12, -4.0, 6.0)
+		cruise = BOT_SPEED[level] + clampf((_leader() - r.d) * 0.12, BOT_SLOW[level], BOT_CHASE[level])
 	if r.stun > 0.0:
 		cruise = 14.0
 	if r.ghost > 0.0:
@@ -647,6 +667,8 @@ func _move(i: int, dt: float) -> void:
 		if r.flip >= FLIP_TIME:
 			r.flip = -1.0
 			r.flips += 1
+			r.speed = minf(52.0, maxf(r.speed + 12.0, 40.0))   # hadiah salto: turbo
+			r.boost = 1.6
 			events.append([i, "flip"])
 
 	if r.air:
@@ -699,7 +721,7 @@ func _move(i: int, dt: float) -> void:
 
 
 static func _drift(r: Racer, before: float) -> void:
-	var shift := bend(before) - bend(r.d)
+	var shift := (bend(before) - bend(r.d)) * (1.0 - r.assist)
 	r.x = clampf(r.x + shift, -HALF, HALF)
 	r.target = clampf(r.target + shift, -HALF, HALF)
 
@@ -717,26 +739,55 @@ func _land(i: int) -> void:
 		events.append([i, "land"])
 
 
+## Kecebur: jatuh dulu sampai dasar, baru muncul di seberang. Waktu yang terbuang bikin tertinggal.
 func _fall(i: int) -> void:
 	var r := racers[i]
 	for g in GAPS:
 		if r.d > g - 5.0 and r.d < g + GAP_LEN + 12.0:
-			r.d = g + GAP_LEN + 4.0     # lanjut di seberang jurang
+			r.d = clampf(r.d, g + 3.0, g + GAP_LEN - 4.0)
 			break
-	r.h = 0.0
-	r.vy = 0.0
-	r.air = false
+	r.falling = FALL_TIME
+	r.air = true
+	r.vy = minf(r.vy, -3.0)
 	r.flip = -1.0
-	r.speed = 16.0
-	r.safe = 3.0
-	r.ghost = 3.0
+	r.speed = 3.0
 	r.knock = 0.0
-	r.x = clampf(r.x, -9.0, 9.0)
-	r.target = r.x
+	r.safe = FALL_TIME + 3.0
+	r.ghost = FALL_TIME + 3.0
 	r.bubble = 0.0
 	if r.human:
 		_lose(i, "fall")
 
+
+func _sink(i: int, dt: float) -> void:
+	var r := racers[i]
+	var before := r.h
+	_drop_down(r, dt)
+	if before > -19.0 and r.h <= -19.0:
+		events.append([i, "byur"])
+	r.falling -= dt
+	if r.falling <= 0.0:
+		_climb_out(r)
+
+
+static func _drop_down(r: Racer, dt: float) -> void:
+	r.vy -= GRAV * 0.7 * dt
+	r.h = maxf(r.h + r.vy * dt, -20.0)
+	r.d += r.speed * dt
+
+
+func _climb_out(r: Racer) -> void:
+	for g in GAPS:
+		if r.d > g and r.d < g + GAP_LEN:
+			r.d = g + GAP_LEN + 4.0
+			break
+	r.falling = 0.0
+	r.h = 0.0
+	r.vy = 0.0
+	r.air = false
+	r.speed = 16.0
+	r.x = clampf(r.x, -9.0, 9.0)
+	r.target = r.x
 
 func _lose(i: int, why: String) -> void:
 	var r := racers[i]
@@ -808,7 +859,7 @@ func pack() -> Array:
 	for r in racers:
 		out.append([r.d, r.x, r.h, r.vy, r.vx, r.speed, r.bubble, r.air, r.boost, r.flip,
 				r.lives, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
-				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost])
+				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist])
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
@@ -849,6 +900,9 @@ func unpack(data: Array) -> void:
 		r.shield = v[20]
 		r.ink = v[21]
 		r.ghost = v[22]
+		r.falling = v[23]
+		if not mine:
+			r.assist = v[24]
 	for i in mini(data[3].size(), boxes.size()):
 		boxes[i][2] = data[3][i]
 	shots = data[4]
@@ -867,6 +921,9 @@ func predict(dt: float) -> void:
 	for i in racers.size():
 		var r := racers[i]
 		if r.stopped():
+			continue
+		if r.falling > 0.0:
+			_drop_down(r, dt)
 			continue
 		var before := r.d
 		r.d += r.speed * dt

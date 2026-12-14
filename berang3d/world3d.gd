@@ -170,11 +170,13 @@ static func terrain(parent: Node3D, sampai := -1.0) -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(node)
 
-static func cliffs(parent: Node3D) -> void:
+static func cliffs(parent: Node3D, sampai := 1.0e9) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	var th: Dictionary = Maps.LIST[Race.map_no]
 	for g in Race.GAPS:
+		if g > sampai:
+			continue
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		st.set_smooth_group(-1)
@@ -320,3 +322,60 @@ static func otter(parent: Node3D, fur: Color, sled: Color) -> Dictionary:
 	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bubble.visible = false
 	return {"root": root, "spin": spin, "bubble": bubble}
+
+
+const FUR := {"bulu_salju": Color(0.93, 0.94, 0.97), "bulu_malam": Color(0.17, 0.17, 0.27),
+		"bulu_stroberi": Color(0.95, 0.55, 0.68), "bulu_emas": Color(0.98, 0.76, 0.15)}
+
+
+## Pasang topi dan model ban yang dibeli di toko.
+static func dress(o: Dictionary, hat: String, tube: String) -> void:
+	var body: Node3D = o["spin"].get_child(0)
+	var ring: MeshInstance3D = body.get_child(0)
+	match tube:
+		"ban_emas":
+			ring.material_override = mat(Color(1.0, 0.76, 0.08))
+		"ban_semangka":
+			ring.material_override = mat(Color(0.93, 0.22, 0.28))
+			var skin := TorusMesh.new()
+			skin.inner_radius = 0.98
+			skin.outer_radius = 1.22
+			add(body, skin, Color(0.14, 0.55, 0.20), Vector3(0, 0.32, 0))
+			for i in 10:
+				var a := i * TAU / 10.0
+				add(body, ball(0.07, 6), Color(0.08, 0.05, 0.05), Vector3(cos(a) * 0.82, 0.62, sin(a) * 0.82))
+		"ban_donat":
+			ring.material_override = mat(Color(0.82, 0.55, 0.28))
+			var icing := TorusMesh.new()
+			icing.inner_radius = 0.6
+			icing.outer_radius = 1.1
+			add(body, icing, Color(0.96, 0.45, 0.68), Vector3(0, 0.46, 0), Vector3(1.0, 0.75, 1.0))
+			for i in 18:
+				var a := i * TAU / 18.0
+				var r := 0.72 + 0.25 * float(i % 3) / 2.0
+				add(body, box(0.16, 0.06, 0.06), Color.from_hsv(float(i % 5) / 5.0, 0.7, 1.0),
+						Vector3(cos(a) * r, 0.66, sin(a) * r), Vector3.ONE, Vector3(0, a * 2.3, 0))
+		"ban_pelangi":
+			for i in 16:
+				var a := i * TAU / 16.0
+				add(body, ball(0.34, 8), Color.from_hsv(i / 16.0, 0.75, 1.0), Vector3(cos(a) * 0.86, 0.34, sin(a) * 0.86))
+			ring.visible = false
+	match hat:
+		"topi_pesta":
+			add(body, cone(0.28, 0.0, 0.65), Color(0.95, 0.35, 0.65), Vector3(0, 2.62, -0.15))
+			add(body, ball(0.1, 8), Color(1.0, 0.9, 0.2), Vector3(0, 2.98, -0.15))
+		"topi_jerami":
+			add(body, cone(0.72, 0.72, 0.08, 16), Color(0.93, 0.78, 0.38), Vector3(0, 2.32, -0.15))
+			add(body, cone(0.38, 0.33, 0.32, 14), Color(0.93, 0.78, 0.38), Vector3(0, 2.5, -0.15))
+			add(body, cone(0.39, 0.38, 0.09, 14), Color(0.85, 0.25, 0.22), Vector3(0, 2.4, -0.15))
+		"topi_santa":
+			add(body, cone(0.42, 0.0, 0.8), Color(0.87, 0.14, 0.16), Vector3(0, 2.68, -0.02), Vector3.ONE, Vector3(0.4, 0, 0))
+			add(body, cone(0.47, 0.45, 0.16), Color.WHITE, Vector3(0, 2.33, -0.15))
+			add(body, ball(0.13, 8), Color.WHITE, Vector3(0, 3.03, 0.15))
+		"mahkota":
+			var gold := Color(1.0, 0.80, 0.10)
+			add(body, cone(0.34, 0.38, 0.22, 12), gold, Vector3(0, 2.4, -0.15))
+			for i in 6:
+				var a := i * TAU / 6.0
+				add(body, cone(0.1, 0.0, 0.28, 6), gold, Vector3(cos(a) * 0.33, 2.64, -0.15 + sin(a) * 0.33))
+			add(body, ball(0.08, 8), Color(0.9, 0.15, 0.25), Vector3(0, 2.42, 0.24))

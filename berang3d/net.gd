@@ -11,11 +11,11 @@ signal got_input(kind: String, value: float)
 
 const PORT := 47621
 const FIND_PORT := 47622
-const VERSION := 3
+const VERSION := 4
 
 var is_host := false
 var friend := 0             # nomor sambungan teman, 0 = belum ada
-var friend_gold := false
+var friend_look: Array = ["", "", ""]   # warna, topi, ban milik teman
 var udp: PacketPeerUDP
 var searching := false
 var clock := 0.0
@@ -116,7 +116,7 @@ func _on_peer(id: int) -> void:
 	if not is_host:
 		friend = id
 		searching = false
-		_hello.rpc_id(1, VERSION, bool(get_meta("gold", false)))
+		_hello.rpc_id(1, VERSION, get_meta("look", ["", "", ""]))
 
 
 func _on_gone(id: int) -> void:
@@ -126,13 +126,13 @@ func _on_gone(id: int) -> void:
 
 
 @rpc("any_peer", "reliable")
-func _hello(version: int, gold: bool) -> void:
+func _hello(version: int, look: Variant) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if version != VERSION:
 		_refuse.rpc_id(id)
 		return
 	friend = id
-	friend_gold = gold
+	friend_look = look if look is Array and look.size() == 3 else ["", "", ""]
 	_welcome.rpc_id(id)
 	friend_changed.emit(true)
 

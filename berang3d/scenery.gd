@@ -55,13 +55,13 @@ static func _tree(map: int) -> ArrayMesh:
 	return out
 
 
-static func build(parent: Node3D, map: int) -> Array[Node3D]:
+static func build(parent: Node3D, map: int, sampai := Race.LENGTH) -> Array[Node3D]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11 + map
 	var tree := _tree(map)
 	# pohon dikelompokkan per 100 m supaya yang jauh tidak digambar
 	var d0 := -20.0
-	while d0 < Race.LENGTH + 100.0:
+	while d0 < sampai + 100.0:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = tree
@@ -83,16 +83,16 @@ static func build(parent: Node3D, map: int) -> Array[Node3D]:
 		parent.add_child(n)
 		d0 += 100.0
 
-	_verge(parent, map, rng)
-	var blades := _landmarks(parent, map, rng)
-	_far(parent, map, rng)
+	_verge(parent, map, rng, sampai)
+	var blades := _landmarks(parent, map, rng, sampai)
+	_far(parent, map, rng, sampai)
 	return blades
 
 
 ## Gundukan kecil di tepi lintasan.
-static func _verge(parent: Node3D, map: int, rng: RandomNumberGenerator) -> void:
-	for i in int(Race.LENGTH / 6.0):
-		var d := rng.randf() * Race.LENGTH
+static func _verge(parent: Node3D, map: int, rng: RandomNumberGenerator, sampai: float) -> void:
+	for i in int(sampai / 6.0):
+		var d := rng.randf() * sampai
 		if Race.in_gap(d) or Race.in_gap(d + 4.0):
 			continue
 		var x := (1.0 if i % 2 == 0 else -1.0) * rng.randf_range(15.5, 19.0)
@@ -126,11 +126,11 @@ static func _verge(parent: Node3D, map: int, rng: RandomNumberGenerator) -> void
 
 
 ## Bangunan atau benda besar tiap 95 m.
-static func _landmarks(parent: Node3D, map: int, rng: RandomNumberGenerator) -> Array[Node3D]:
+static func _landmarks(parent: Node3D, map: int, rng: RandomNumberGenerator, sampai: float) -> Array[Node3D]:
 	var blades: Array[Node3D] = []
 	var d := 90.0
 	var i := 0
-	while d < Race.LENGTH + 100.0:
+	while d < sampai + 100.0:
 		var side := 1.0 if i % 2 == 0 else -1.0
 		match map:
 			0, 1:
@@ -165,9 +165,9 @@ static func _landmarks(parent: Node3D, map: int, rng: RandomNumberGenerator) -> 
 
 
 ## Latar di kejauhan.
-static func _far(parent: Node3D, map: int, rng: RandomNumberGenerator) -> void:
+static func _far(parent: Node3D, map: int, rng: RandomNumberGenerator, sampai: float) -> void:
 	var d := 60.0
-	while d < Race.LENGTH + 500.0:
+	while d < sampai + 320.0:
 		for side in [-1.0, 1.0]:
 			var h := rng.randf_range(40.0, 75.0)
 			var base := Vector3(side * rng.randf_range(85.0, 130.0) + Race.bend(d), -d * W.SLOPE, -d)

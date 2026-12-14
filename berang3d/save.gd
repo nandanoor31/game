@@ -2,17 +2,36 @@ extends RefCounted
 ## Data pemain yang disimpan di HP: koin, barang, pengaturan.
 
 const PATH := "user://simpanan.json"
+# [kode, kelompok, nama, keterangan, harga]
+# kelompok: alat = sekali beli, sekali = habis dipakai, warna/topi/ban = tampilan
 const ITEMS := [
-	["nyawa", "Nyawa Cadangan", "Mulai dengan 6 nyawa", 300],
-	["magnet", "Magnet Air", "Tetesan lebih gampang kesedot", 220],
-	["gelembung", "Gelembung Awal", "Start sudah pakai pelindung", 160],
-	["ban_emas", "Ban Emas", "Biar paling kece di arena", 100],
+	["nyawa", "alat", "Nyawa Cadangan", "Mulai dengan 6 nyawa", 300],
+	["magnet", "alat", "Magnet Air", "Tetesan lebih gampang kesedot", 220],
+	["gelembung", "alat", "Gelembung Awal", "Start sudah pakai pelindung", 160],
+	["s_perisai", "sekali", "Perisai Start", "Kebal 8 detik di awal", 40],
+	["s_turbo", "sekali", "Turbo Start", "Langsung ngebut saat mulai", 50],
+	["s_senjata", "sekali", "Senjata Start", "Mulai sudah pegang senjata", 60],
+	["bulu_salju", "warna", "Bulu Salju", "Putih bersih", 200],
+	["bulu_malam", "warna", "Bulu Malam", "Hitam kebiruan", 200],
+	["bulu_stroberi", "warna", "Bulu Stroberi", "Merah muda", 300],
+	["bulu_emas", "warna", "Bulu Sultan", "Emas mengilap", 900],
+	["topi_pesta", "topi", "Topi Pesta", "Ulang tahun tiap hari", 150],
+	["topi_jerami", "topi", "Topi Jerami", "Santai di sungai", 250],
+	["topi_santa", "topi", "Topi Santa", "Cocok di salju", 350],
+	["mahkota", "topi", "Mahkota", "Raja perosotan", 1200],
+	["ban_emas", "ban", "Ban Emas", "Biar paling kece", 100],
+	["ban_semangka", "ban", "Ban Semangka", "Segar", 250],
+	["ban_donat", "ban", "Ban Donat", "Manis bertabur", 400],
+	["ban_pelangi", "ban", "Ban Pelangi", "Warna-warni", 700],
 ]
 
 var coins := 0
 var best := 0
 var races := 0
 var owned := {}
+var stock := {}        # barang sekali pakai -> jumlah
+var look := {"warna": "", "topi": "", "ban": ""}
+var assist := 2        # bantuan belok: 0 mati, 1 sebagian, 2 penuh
 var sound := true
 var music := true
 var vibrate := true
@@ -22,6 +41,7 @@ var sens := 3          # 1..5, untuk setir geser
 var sens_btn := 3      # 1..5, untuk tombol panah
 var cam_dist := 3      # 1..5
 var cam_follow := 3    # 1..5
+var level := 1         # tingkat musuh: 0 mudah, 1 sedang, 2 sulit
 var bots := 3          # lawan komputer saat main sendiri
 
 
@@ -35,6 +55,11 @@ func load_file() -> void:
 	best = int(d.get("best", 0))
 	races = int(d.get("races", 0))
 	owned = d.get("owned", {})
+	stock = d.get("stock", {})
+	var saved: Dictionary = d.get("look", {"ban": "ban_emas" if owned.has("ban_emas") else ""})
+	for k in look:
+		look[k] = str(saved.get(k, ""))
+	assist = clampi(int(d.get("assist", 2)), 0, 2)
 	sound = bool(d.get("sound", true))
 	music = bool(d.get("music", true))
 	vibrate = bool(d.get("vibrate", true))
@@ -44,6 +69,7 @@ func load_file() -> void:
 	sens_btn = clampi(int(d.get("sens_btn", 3)), 1, 5)
 	cam_dist = clampi(int(d.get("cam_dist", 3)), 1, 5)
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
+	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
 
 
@@ -52,14 +78,53 @@ func write_file() -> void:
 	if f:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
-				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots}))
+				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
+				"stock": stock, "look": look, "assist": assist}))
 
 
-func buy(id: String) -> bool:
+func item(id: String) -> Array:
 	for it in ITEMS:
-		if it[0] == id and not owned.has(id) and coins >= it[3]:
-			coins -= it[3]
-			owned[id] = true
-			write_file()
-			return true
-	return false
+		if it[0] == id:
+			return it
+	return []
+
+
+## Barang sekali pakai menambah jumlah; barang lain cukup dibeli sekali (tampilan langsung dipakai).
+func buy(id: String) -> bool:
+	var it := item(id)
+	if it.is_empty() or coins < it[4] or (it[1] != "sekali" and owned.has(id)):
+		return false
+	coins -= it[4]
+	if it[1] == "sekali":
+		stock[id] = int(stock.get(id, 0)) + 1
+	else:
+		owned[id] = true
+		if look.has(it[1]):
+			look[it[1]] = id
+	write_file()
+	return true
+
+
+## Pakai atau lepas tampilan yang sudah dimiliki.
+func equip(id: String) -> void:
+	var it := item(id)
+	if it.is_empty() or not owned.has(id) or not look.has(it[1]):
+		return
+	look[it[1]] = "" if look[it[1]] == id else id
+	write_file()
+
+
+## Ambil satu dari tiap bantuan sekali pakai yang ada stoknya.
+func take_stock() -> Array:
+	var used := []
+	for id in stock:
+		if int(stock[id]) > 0:
+			stock[id] = int(stock[id]) - 1
+			used.append(id)
+	if not used.is_empty():
+		write_file()
+	return used
+
+
+func my_look() -> Array:
+	return [look["warna"], look["topi"], look["ban"]]

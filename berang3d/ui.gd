@@ -7,6 +7,7 @@ signal replay
 signal to_menu
 signal pause(on: bool)
 signal settings_changed
+signal look_changed
 signal host_room
 signal join_room
 signal connect_ip(ip: String)
@@ -18,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 4
+const BUILD := 5
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -37,6 +38,8 @@ var menu_coins: Label
 var menu_best: Label
 var shop_coins: Label
 var shop_list: VBoxContainer
+var shop_tab := 0
+var shop_tabs: Array = []
 var toggles := {}
 var hearts: HBoxContainer
 var lbl_drops: Label
@@ -64,6 +67,7 @@ var weapon: Button
 var arrows: Array = []       # [kiri, kanan]
 var arrow_gap: Control
 var stick_ring: Panel
+var btn_flip: Button
 var stick_knob: Panel
 var settings_from := "menu"
 var steppers: Array = []
@@ -306,6 +310,7 @@ func _menu() -> void:
 	btn_update.pressed.connect(_unduh_atau_pasang)
 	_map_picker(v, Color.WHITE, NAVY)
 	_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY)
+	_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)
 	menu_best = _text(v, "", 30)
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
@@ -349,8 +354,16 @@ func _shop() -> void:
 	_text(top, "Toko", 68, Color(1.0, 0.86, 0.2), NAVY, 700)
 	_space(top)
 	shop_coins = _chip(top, "coin", "0")
+	var tabs := _row(v, 10)
+	for n in 4:
+		var b := _button(tabs, ["Bantuan", "Warna", "Topi", "Ban"][n], BLUE, 28, 84)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func():
+			shop_tab = n
+			_fill_shop())
+		shop_tabs.append(b)
 	shop_list = VBoxContainer.new()
-	shop_list.add_theme_constant_override("separation", 20)
+	shop_list.add_theme_constant_override("separation", 14)
 	v.add_child(shop_list)
 	_space(v)
 	var back := _button(v, "Kembali", BLUE)
@@ -359,27 +372,51 @@ func _shop() -> void:
 
 func _fill_shop() -> void:
 	shop_coins.text = str(save.coins)
+	for i in shop_tabs.size():
+		var color := ORANGE if i == shop_tab else Color(0.55, 0.62, 0.70)
+		shop_tabs[i].add_theme_stylebox_override("normal", _box(color, 36, 12))
+		shop_tabs[i].add_theme_stylebox_override("hover", _box(color, 36, 12))
 	for c in shop_list.get_children():
+		shop_list.remove_child(c)
 		c.queue_free()
+	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"], ["ban"]][shop_tab]
 	for it in Save.ITEMS:
+		if not it[1] in groups:
+			continue
 		var h := _row(_card(shop_list))
 		var info := VBoxContainer.new()
+		info.add_theme_constant_override("separation", 2)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(info)
-		var name := _text(info, it[1], 36, NAVY, Color(0, 0, 0, 0), 700)
-		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var desc := _text(info, it[2], 25, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
+		var title := _text(info, it[2], 32, NAVY, Color(0, 0, 0, 0), 700)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var note: String = it[3]
+		if it[1] == "sekali":
+			note += " (punya %d)" % int(save.stock.get(it[0], 0))
+		var desc := _text(info, note, 22, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
 		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var have: bool = save.owned.has(it[0])
-		var b := _button(h, "Punya" if have else "%d koin" % it[3], GREEN if have else ORANGE, 30, 90)
-		b.custom_minimum_size.x = 190
-		b.disabled = have or save.coins < it[3]
 		var id: String = it[0]
+		var have: bool = it[1] != "sekali" and save.owned.has(id)
+		var label := "%d koin" % it[4]
+		var color := ORANGE
+		if have and it[1] == "alat":
+			label = "Punya"
+			color = GREEN
+		elif have:
+			var on: bool = save.look[it[1]] == id
+			label = "Dipakai" if on else "Pakai"
+			color = GREEN if on else BLUE
+		var b := _button(h, label, color, 28, 82)
+		b.custom_minimum_size.x = 176
+		b.disabled = (have and it[1] == "alat") or (not have and save.coins < it[4])
 		b.pressed.connect(func():
-			if save.buy(id):
-				_fill_shop())
-
+			if save.owned.has(id) and save.item(id)[1] != "sekali":
+				save.equip(id)
+			elif not save.buy(id):
+				return
+			_fill_shop.call_deferred()
+			look_changed.emit())
 
 func _settings() -> void:
 	var page: Control = pages["settings"]
@@ -419,12 +456,13 @@ func _settings() -> void:
 	steppers.append(show_sens)
 	show_sens.call()
 	mode.pressed.connect(show_sens)
+	_stepper(card, "assist", "Bantuan belok", 0, 2, NAVY, Color(0, 0, 0, 0))
 	_stepper(card, "cam_dist", "Jarak kamera", 1, 5, NAVY, Color(0, 0, 0, 0))
 	_stepper(card, "cam_follow", "Kamera ikut", 1, 5, NAVY, Color(0, 0, 0, 0))
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.4.0", 24)
+	_text(v, "Versi 0.5.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -445,6 +483,10 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 			word = ["Sangat dekat", "Dekat", "Sedang", "Jauh", "Sangat jauh"][v - 1]
 		elif key == "cam_follow":
 			word = ["Sangat lambat", "Lambat", "Sedang", "Cepat", "Sangat cepat"][v - 1]
+		elif key == "level":
+			word = ["Mudah", "Sedang", "Sulit"][v]
+		elif key == "assist":
+			word = ["Mati", "Sebagian", "Penuh"][v]
 		shown.text = "%s: %s" % [label, word]
 	steppers.append(paint)
 	paint.call()
@@ -477,6 +519,21 @@ func _hud() -> void:
 	lbl_hint = _text(v, "", 44, Color.WHITE, NAVY, 700)
 	stick_ring = _dot(page, 120, Color(1, 1, 1, 0.3))
 	stick_knob = _dot(page, 76, Color(0.13, 0.55, 0.92, 0.8))
+	btn_flip = _button(page, "", ORANGE, 38, 180)
+	for state in ["normal", "hover", "pressed"]:
+		btn_flip.add_theme_stylebox_override(state, _box(ORANGE, 90, 12))
+	var icon := Control.new()
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(_draw_flip.bind(icon))
+	btn_flip.add_child(icon)
+	btn_flip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	btn_flip.offset_left = 40
+	btn_flip.offset_right = 236
+	btn_flip.offset_top = -470
+	btn_flip.offset_bottom = -290
+	btn_flip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn_flip.visible = false
 	arrow_gap = Control.new()
 	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arrow_gap.custom_minimum_size.y = 210
@@ -590,6 +647,44 @@ func set_stick(shown: bool, from: Vector2, x: float) -> void:
 	if shown:
 		stick_ring.position = from - stick_ring.size * 0.5
 		stick_knob.position = Vector2(x, from.y) - stick_knob.size * 0.5
+
+
+## Ikon salto: berang-berang terbalik dengan kaki dilipat, diapit panah putaran.
+func _draw_flip(c: Control) -> void:
+	var mid := c.size / 2.0 - Vector2(0, 5)
+	var u := minf(c.size.x, c.size.y) * 0.43
+	var p := func(x: float, y: float) -> Vector2: return mid + Vector2(x, y) * u
+	var limb := func(pts: Array, w: float) -> void:
+		for i in pts.size() - 1:
+			c.draw_line(pts[i], pts[i + 1], Color.WHITE, w * u, true)
+		for q in pts:
+			c.draw_circle(q, w * u / 2.0, Color.WHITE)
+	limb.call([p.call(0.02, 0.18), p.call(0.10, -0.20)], 0.34)                                    # badan
+	limb.call([p.call(0.10, -0.20), p.call(-0.26, -0.50), p.call(-0.42, -0.14)], 0.17)            # kaki dilipat
+	limb.call([p.call(0.02, 0.10), p.call(-0.30, -0.06)], 0.14)                                   # tangan
+	limb.call([p.call(0.14, -0.24), p.call(0.30, -0.52), p.call(0.20, -0.74)], 0.12)              # ekor
+	c.draw_circle(p.call(-0.02, 0.43), 0.22 * u, Color.WHITE)                                     # kepala
+	for s in [-1.0, 1.0]:
+		c.draw_circle(p.call(-0.02 + s * 0.17, 0.60), 0.09 * u, Color.WHITE)
+		c.draw_circle(p.call(-0.02 + s * 0.08, 0.40), 0.033 * u, NAVY)
+	c.draw_circle(p.call(-0.02, 0.51), 0.045 * u, NAVY)
+	for start in [-48.0, 132.0]:                                                                  # dua panah putaran
+		var from := deg_to_rad(start)
+		var to := from + deg_to_rad(88.0)
+		var r := 0.88 * u
+		c.draw_arc(mid, r, from, to, 24, Color.WHITE, 0.11 * u, true)
+		var out := Vector2(cos(to), sin(to))
+		var go := Vector2(-sin(to), cos(to))
+		var tip: Vector2 = mid + out * r
+		c.draw_colored_polygon(PackedVector2Array([tip + go * 0.24 * u, tip + out * 0.15 * u, tip - out * 0.15 * u]), Color.WHITE)
+
+func set_flip(shown: bool, safe: bool) -> void:
+	btn_flip.visible = shown
+	btn_flip.modulate = Color.WHITE if safe else Color(0.55, 0.55, 0.6, 0.8)
+
+
+func flip_hit(pos: Vector2) -> bool:
+	return btn_flip.visible and btn_flip.get_global_rect().grow(24).has_point(pos)
 
 
 func set_arrows(shown: bool, pressed: int) -> void:
@@ -799,6 +894,7 @@ func _host() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func(): _pick_bots(n))
 		bot_buttons.append(b)
+	_stepper(card, "level", "Musuh", 0, 2, NAVY, Color(0, 0, 0, 0))
 	btn_start = _button(card, "Mulai!", ORANGE, 46, 120)
 	btn_start.pressed.connect(func(): start_match.emit(bot_choice))
 	_button(card, "Batal", BLUE, 32, 90).pressed.connect(func(): leave_room.emit())
