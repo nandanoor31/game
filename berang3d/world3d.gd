@@ -332,7 +332,7 @@ static func otter(parent: Node3D, fur: Color, sled: Color) -> Dictionary:
 	var bubble := add(body, ball(1.0), Color(0.4, 0.85, 1.0, 0.38), Vector3(0, 1.15, 0.75))
 	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bubble.visible = false
-	var o := {"root": root, "spin": spin, "bubble": bubble, "face": face,
+	var o := {"root": root, "spin": spin, "bubble": bubble, "face": face, "fig": fig,
 			"hip": hip, "neck": neck, "arms": arms, "legs": legs, "tail": tail, "lie": 0.0, "step": 0.0}
 	pose(o, 0, 0.0, 1.0)
 	return o
@@ -360,10 +360,12 @@ static func pose(o: Dictionary, gait: int, speed: float, dt: float) -> void:
 		o["arms"][i].rotation.z = (i * 2 - 1) * lerpf(0.35, 0.05, lie)
 
 const FUR := {"bulu_salju": Color(0.93, 0.94, 0.97), "bulu_malam": Color(0.17, 0.17, 0.27),
-		"bulu_stroberi": Color(0.95, 0.55, 0.68), "bulu_emas": Color(0.98, 0.76, 0.15)}
+		"bulu_stroberi": Color(0.95, 0.55, 0.68), "bulu_emas": Color(0.98, 0.76, 0.15),
+		"bulu_hijau": Color(0.36, 0.62, 0.30), "bulu_biru": Color(0.22, 0.55, 0.85),
+		"bulu_ungu": Color(0.52, 0.32, 0.70), "bulu_merah": Color(0.85, 0.20, 0.18)}
 
 
-## Pasang topi yang dibeli di toko.
+## Pasang topi atau gaya yang dibeli di toko.
 static func dress(o: Dictionary, hat: String) -> void:
 	var body: Node3D = o["face"]
 	match hat:
@@ -385,3 +387,49 @@ static func dress(o: Dictionary, hat: String) -> void:
 				var a := i * TAU / 6.0
 				add(body, cone(0.1, 0.0, 0.28, 6), gold, Vector3(cos(a) * 0.33, 2.64, -0.15 + sin(a) * 0.33))
 			add(body, ball(0.08, 8), Color(0.9, 0.15, 0.25), Vector3(0, 2.42, 0.24))
+		"topi_koki":
+			add(body, cone(0.32, 0.32, 0.34, 14), Color.WHITE, Vector3(0, 2.46, -0.15))
+			add(body, ball(0.42, 12), Color.WHITE, Vector3(0, 2.76, -0.15), Vector3(1, 0.7, 1))
+		"topi_penyihir":
+			var purple := Color(0.36, 0.18, 0.55)
+			add(body, cone(0.72, 0.72, 0.07, 16), purple, Vector3(0, 2.32, -0.15))
+			add(body, cone(0.42, 0.0, 1.05, 12), purple, Vector3(0, 2.86, -0.1), Vector3.ONE, Vector3(0.18, 0, 0))
+			add(body, ball(0.1, 8), Color(1.0, 0.85, 0.2), Vector3(0, 2.58, -0.5))
+		"helm":
+			add(body, ball(0.55, 14), Color(0.90, 0.18, 0.15), Vector3(0, 2.2, -0.1), Vector3(1, 0.68, 1))
+			add(body, box(0.14, 0.08, 0.8), Color.WHITE, Vector3(0, 2.57, -0.1))
+		"topi_bajak":
+			var black := Color(0.09, 0.08, 0.10)
+			add(body, cone(0.66, 0.42, 0.18, 14), black, Vector3(0, 2.36, -0.15))
+			add(body, cone(0.42, 0.28, 0.28, 14), black, Vector3(0, 2.55, -0.15))
+			add(body, ball(0.11, 8), Color.WHITE, Vector3(0, 2.52, -0.52))
+		"kacamata":
+			var frame := Color(0.04, 0.04, 0.06)
+			for s in [-1.0, 1.0]:
+				add(body, box(0.27, 0.18, 0.06), frame, Vector3(s * 0.2, 1.99, -0.76))
+				add(body, box(0.05, 0.05, 0.6), frame, Vector3(s * 0.4, 2.02, -0.45))
+			add(body, box(0.15, 0.05, 0.05), frame, Vector3(0, 2.02, -0.77))
+		"pita":
+			var red := Color(0.95, 0.20, 0.35)
+			for s in [-1.0, 1.0]:
+				add(body, cone(0.19, 0.03, 0.3, 10), red, Vector3(0.3 + s * 0.17, 2.36, -0.25), Vector3.ONE, Vector3(0, 0, s * PI / 2.0))
+			add(body, ball(0.09, 8), red.darkened(0.25), Vector3(0.3, 2.36, -0.25))
+		"headphone":
+			var band := TorusMesh.new()
+			band.inner_radius = 0.51
+			band.outer_radius = 0.59
+			add(body, band, Color(0.12, 0.12, 0.14), Vector3(0, 1.88, -0.12), Vector3.ONE, Vector3(PI / 2.0, 0, 0))
+			for s in [-1.0, 1.0]:
+				add(body, ball(0.22, 10), Color(0.95, 0.30, 0.25), Vector3(s * 0.54, 1.88, -0.12), Vector3(0.65, 1, 1))
+		"ransel":
+			var fig: Node3D = o["fig"]
+			var canvas := Color(0.62, 0.36, 0.16)
+			add(fig, box(0.66, 0.72, 0.34), canvas, Vector3(0, 1.05, 0.68))
+			add(fig, box(0.70, 0.24, 0.38), canvas.darkened(0.3), Vector3(0, 1.38, 0.69))
+			add(fig, box(0.36, 0.26, 0.10), Color(0.95, 0.75, 0.25), Vector3(0, 0.90, 0.89))
+		"jubah":
+			var cloth := Color(0.86, 0.10, 0.16)
+			var back: Node3D = o["fig"]
+			add(back, box(0.66, 0.55, 0.07), cloth, Vector3(0, 1.2, 0.62), Vector3.ONE, Vector3(-0.12, 0, 0))
+			add(back, box(1.05, 0.72, 0.07), cloth, Vector3(0, 0.62, 0.76), Vector3.ONE, Vector3(-0.28, 0, 0))
+

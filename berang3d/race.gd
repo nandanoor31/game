@@ -14,6 +14,7 @@ const OUT_EVERY := 20.0     # sistem gugur: tiap sekian detik yang paling belaka
 static var LENGTH := 2600.0
 const HALF := 13.0          # setengah lebar arena
 static var map_no := 0
+static var trek := 0      # jalur di dalam tema: 0, 1, 2
 static var curve := PackedFloat32Array()   # geseran jalan ke samping tiap 1 m
 static var forks: Array = []               # [d awal, d akhir] pulau di tengah jalan
 const ISLAND := 3.5                        # setengah lebar pulau
@@ -55,6 +56,7 @@ class Racer:
 	var push := 0.0         # tombol panah ditekan: laju ke samping
 	var ghost := 0.0        # habis kecebur: kedip-kedip, tidak bisa diserang
 	var assist := 0.0       # bantuan belok: 0 = tidak ikut jalan, 1 = ikut penuh
+	var flip_rate := 1.0    # pakai "Salto Kilat" dari toko
 	var head_start := false # pakai "Turbo Start" dari toko
 	var falling := 0.0      # sedang jatuh ke jurang
 	var human := false
@@ -119,15 +121,16 @@ var rank: int:
 	get: return position_of(local)
 
 
-func _init(human_count := 1, bots := 3, mine := 0, map := 0, mode_kind := 0) -> void:
+func _init(human_count := 1, bots := 3, mine := 0, map := 0, mode_kind := 0, track := 0) -> void:
 	map_no = map
+	trek = track
 	kind = mode_kind
 	LENGTH = LENGTHS[kind]
 	# lintasan yang lebih panjang: pola jurang peta diulang
 	var gaps: Array = []
 	var off := 0.0
 	while off < LENGTH:
-		for g in Maps.LIST[map]["gaps"]:
+		for g in Maps.gaps(map, track):
 			if off == 0.0 or g + off < LENGTH - 150.0:
 				gaps.append(g + off)
 		off += 2600.0
@@ -197,6 +200,8 @@ func _make_road() -> void:
 	var mix := RandomNumberGenerator.new()
 	mix.seed = layout + 7
 	var road: Array = ROADS[map_no]
+	if trek == 1:    # tikungan lebih tajam dan rapat, lebih banyak cabang
+		road = [road[0] * 1.25, road[1] * 0.85, road[2] * 0.4, road[3] + 1]
 	curve = PackedFloat32Array()
 	var c := 0.0
 	var turn := 1.0 if mix.randf() < 0.5 else -1.0
@@ -289,7 +294,7 @@ func _walls(i: int, before: float) -> void:
 func _build() -> void:
 	_make_road()
 	var map := RandomNumberGenerator.new()
-	map.seed = 21 + map_no * 17
+	map.seed = 21 + map_no * 17 + trek * 101
 	var mix := RandomNumberGenerator.new()
 	mix.seed = layout
 	for g in GAPS:
@@ -311,7 +316,7 @@ func _build() -> void:
 			continue
 		var x := map.randf_range(-10.0, 10.0)
 		# peta sulit: lebih sering ada rintangan
-		if Maps.LIST[map_no]["rocks"] > 1 and n % 6 == 2:
+		if (Maps.LIST[map_no]["rocks"] > 1 or trek == 2) and n % 6 == 2:
 			rocks.append([d + 13.0, map.randf_range(-12.0, 12.0), 1.2])
 		match n % 6:
 			0, 3:
@@ -495,6 +500,7 @@ func _swap(who: int) -> void:
 		r.air = false
 		r.flip = -1.0
 		r.safe = 1.0
+	events.append([who, "tukar_pakai"])
 	events.append([k, "tukar"])
 
 
@@ -866,7 +872,7 @@ func _move(i: int, dt: float) -> void:
 	_walls(i, before)
 
 	if r.flip >= 0.0:
-		r.flip += dt
+		r.flip += dt * r.flip_rate
 		if r.flip >= FLIP_TIME:
 			r.flip = -1.0
 			r.flips += 1

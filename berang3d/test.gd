@@ -166,6 +166,24 @@ func _init() -> void:
 	for n in 60 * 5:
 		helped.step(1.0 / 60.0)
 	check(absf(helped.player.x) < 0.05, "bantuan penuh: ikut jalan sendiri (%.2f m)" % helped.player.x)
+	var stuck := []
+	var Maps_ = load("res://maps.gd")
+	for map in 5:
+		for track in 3:
+			var run := Race.new(1, 2, 0, map, 0, track)
+			run.go()
+			var gaps: Array = Race.GAPS
+			for i in gaps.size() - 1:
+				if gaps[i + 1] - gaps[i] < 180.0:
+					stuck.append("jurang rapat %d/%d" % [map, track])
+			for n in 60 * 220:
+				run.player.d = minf(run.player.d, Race.LENGTH - 20.0)
+				run.step(1.0 / 60.0)
+				if run.racers[1].finish > 0.0 and run.racers[2].finish > 0.0:
+					break
+			if run.racers[1].finish <= 0.0 or run.racers[2].finish <= 0.0:
+				stuck.append("musuh tidak finis %d/%d" % [map, track])
+	check(stuck.is_empty(), "15 jalur bisa ditamatkan %s" % [stuck])
 	var Save = load("res://save.gd")
 	var s = Save.new()
 	var keep := FileAccess.get_file_as_string(Save.PATH)

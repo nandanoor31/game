@@ -36,12 +36,17 @@ var blades: Array[Node3D] = []
 var cam: Camera3D
 var layout := 1
 var map_id := 0             # peta yang dikirim tuan rumah (dipakai HP tamu)
+var track_id := 0           # jalur yang dikirim tuan rumah
+var double_coins := false   # pakai "Koin Dobel"
 var sky_ref: ProceduralSkyMaterial
 var env_ref: Environment
 var sun_ref: DirectionalLight3D
 var flickers: Array = []
 var cam_x := 0.0
 var cam_h := 0.0
+const SWAP_TIME := 0.9
+var swaps := {}              # nomor pembalap -> data animasi tukar tempat
+var shown_at := {}           # posisi yang terakhir digambar: (jarak, geser, tinggi)
 const TUMBLE_TIME := 1.2
 var tumbling := {}           # nomor pembalap -> sisa waktu gerakan gagal salto
 var flip_angle := {}         # sudut badan terakhir saat salto (0 = tegak, positif = ke belakang)
@@ -59,6 +64,7 @@ var net: Node
 var data: RefCounted
 var playing := false      # false = layar menu
 var loading := false      # lintasan sedang disiapkan
+var away := false         # game sedang diminimize
 var paused := false
 var ended := false
 var earned := 0
@@ -172,13 +178,18 @@ func _start() -> void:
 	if mode == "":
 		layout = randi()
 	_new_race(false)
+	double_coins = false
 	if mode == "":
+		if data.owned.has("salto_kilat"):
+			race.player.flip_rate = 1.35
 		_use_stock()
 	playing = true
 	ui.show_page("hud")
 	await get_tree().process_frame    # gambar pertama lintasan baru
 	loading = false
 	ui.show_loading(false)
+	if away:    # diminimize saat masih memuat
+		_auto_pause()
 
 
 ## Bantuan dari toko dipakai satu per balapan.
@@ -191,6 +202,10 @@ func _use_stock() -> void:
 				race.player.shield = 8.0
 			"s_turbo":
 				race.player.head_start = true
+			"s_raksasa":
+				race.player.giant = 6.0
+			"s_ganda":
+				double_coins = true
 			"s_senjata":
 				race.player.item = randi_range(1, 12)
 	if not names.is_empty():
@@ -260,14 +275,15 @@ func _host_start(count: int) -> void:
 	bots = maxi(count, 2) if data.kind == Race.Mode.GUGUR else count
 	looks = [data.my_look(), net.friend_look]
 	layout = randi()
-	net.start_game(bots, looks, data.map, layout, data.kind)
+	net.start_game(bots, looks, data.map + Maps.LIST.size() * data.track, layout, data.kind)
 	_start()
 
 
 func _guest_start(count: int, gold_list: Array, map: int, seed_: int, kind_: int) -> void:
 	layout = seed_
 	mode = "tamu"
-	map_id = clampi(map, 0, Maps.LIST.size() - 1)
+	map_id = clampi(map % Maps.LIST.size(), 0, Maps.LIST.size() - 1)
+	track_id = clampi(map / Maps.LIST.size(), 0, 2)
 	bots = count
 	kind_id = clampi(kind_, 0, 3)
 	looks = gold_list
@@ -307,6 +323,14 @@ func _from_host_events(list: Array, taken: Array) -> void:
 		_react_one(e[0], e[1])
 
 
+func _auto_pause() -> void:
+	if ui == null or not playing or ended or ui.current != "hud":
+		return
+	stick_finger = -1    # jari sudah tidak menempel lagi
+	hold_dir = 0
+	_pause(true)
+
+
 func _pause(on: bool) -> void:
 	# saat main bareng balapan tetap jalan, hanya menunya yang muncul
 	paused = on and mode == ""
@@ -322,6 +346,11 @@ func _finish() -> void:
 	earned = me.drops * 2 + ([60, 40, 25, 10, 10][place - 1] if done or race.kind == Race.Mode.MAHKOTA or race.kind == Race.Mode.GUGUR else 0)
 	if race.kind == Race.Mode.OMBAK:
 		earned += meters / 30
+	if mode == "":
+		if data.owned.has("dompet"):
+			earned += earned / 4
+		if double_coins:
+			earned *= 2
 		data.flood_best = maxi(data.flood_best, meters)
 	data.coins += earned
 	data.best = maxi(data.best, me.drops)
@@ -354,7 +383,14 @@ func _finish() -> void:
 	ui.result(title, detail, earned, again)
 
 
+## Game diminimize (atau tertutup telepon, notifikasi): otomatis jeda.
 func _notification(what: int) -> void:
+	var phone := OS.has_feature("mobile")
+	if what == NOTIFICATION_APPLICATION_PAUSED or (phone and what == NOTIFICATION_APPLICATION_FOCUS_OUT):
+		away = true
+		_auto_pause()
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		away = false
 	if what != NOTIFICATION_WM_GO_BACK_REQUEST or ui == null:
 		return
 	match ui.current:
@@ -438,6 +474,7 @@ func _new_race(preview := true) -> void:
 	if world:
 		world.queue_free()
 	var map: int = map_id if mode == "tamu" else data.map
+	var track: int = track_id if mode == "tamu" else data.track
 	Race.layout = layout
 	var kind: int = kind_id if mode == "tamu" else data.kind
 	if preview:
@@ -445,9 +482,9 @@ func _new_race(preview := true) -> void:
 	if mode == "":
 		# sistem gugur butuh lawan
 		var rivals: int = 3 if kind == Race.Mode.GUGUR and data.bots == 0 else data.bots
-		race = Race.new(1, rivals, 0, map, kind)
+		race = Race.new(1, rivals, 0, map, kind, track)
 	else:
-		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map, kind)
+		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map, kind, track)
 	_theme(map)
 	race.level = data.level
 	if preview:    # layar menu: tidak perlu benda permainan sepanjang lintasan
@@ -496,6 +533,7 @@ func _new_race(preview := true) -> void:
 			mine = looks[i]
 		var o := W.otter(world, W.FUR.get(mine[0], furs[i]), sleds[i])
 		W.dress(o, str(mine[1]))
+		W.dress(o, str(mine[2]))
 		otters.append(o)
 		var sp := _particles(Color(1, 1, 1, 0.85), 0.14, 36, 0.55)
 		sp.direction = Vector3(0, 0.8, 1)
@@ -548,6 +586,8 @@ func _new_race(preview := true) -> void:
 	arrow_fingers.clear()
 	tumbling.clear()
 	flip_angle.clear()
+	swaps.clear()
+	shown_at.clear()
 	stick_finger = -1
 	hold_dir = 0
 	paused = false
@@ -725,8 +765,12 @@ func _process(delta: float) -> void:
 func _react_one(who: int, e: String) -> void:
 	if e == "fall" and who < trail_points.size():
 		trail_points[who].clear()
-	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur", "beku", "tukar"] and who < otters.size():
+	if e in ["rudal", "batu", "bom", "petir", "pisang", "lumpur", "beku"] and who < otters.size():
 		gear.blast(who)
+	if (e == "tukar" or e == "tukar_pakai") and who < otters.size() and shown_at.has(who):
+		# yang memakai melompat lebih tinggi supaya keduanya tidak bertabrakan di udara
+		gear._puff(otters[who]["root"].position + Vector3(0, 1, 0), 1.3)
+		swaps[who] = {"t": 0.0, "from": shown_at[who], "up": 6.0 if e == "tukar_pakai" else 3.5}
 	if e == "tumble":
 		tumbling[who] = TUMBLE_TIME
 		tumble_from[who] = flip_angle.get(who, PI)
@@ -829,7 +873,7 @@ func _texts() -> void:
 	# oranye = masih sempat berputar, abu-abu = terlalu mepet (bakal gedubrak)
 	var up: bool = race.phase == Race.Phase.RIDE and me.air and me.falling <= 0.0 and me.flip < 0.0
 	var left_air: float = (me.vy + sqrt(maxf(0.0, me.vy * me.vy + 2.0 * Race.GRAV * me.h))) / Race.GRAV
-	ui.set_flip(playing and up, left_air > Race.FLIP_TIME)
+	ui.set_flip(playing and up, left_air > Race.FLIP_TIME / me.flip_rate)
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
 	var rank := ""
@@ -905,12 +949,36 @@ func _sync(dt: float) -> void:
 		var r: RefCounted = race.racers[i]
 		var o: Dictionary = otters[i]
 		var root: Node3D = o["root"]
-		var pos := W.at(r.d, r.x, r.h)
+		var at := Vector3(r.d, r.x, r.h)
+		var swap_turn := 0.0
+		if swaps.has(i):    # terbang dari tempat lama ke tempat baru
+			var sw: Dictionary = swaps[i]
+			sw["t"] += dt
+			var k: float = sw["t"] / SWAP_TIME
+			if k >= 1.0:
+				swaps.erase(i)
+				gear._puff(W.at(r.d, r.x, r.h + 1.0), 1.2)
+			else:
+				var from: Vector3 = sw["from"]
+				var soft := smoothstep(0.0, 1.0, k)
+				at.x = lerpf(from.x + r.speed * sw["t"], r.d, soft)
+				at.y = lerpf(from.y, r.x, soft)
+				at.z = lerpf(from.z, r.h, soft) + sin(k * PI) * float(sw["up"])
+				swap_turn = soft * TAU * 2.0
+		shown_at[i] = at
+		var pos := W.at(at.x, at.y, at.z)
 		root.position = pos
+		if swaps.has(i) and not o.has("pindah"):
+			var orb := W.add(root, W.ball(1.7), Color(0.72, 0.42, 1.0, 0.4), Vector3(0, 1.2, 0))
+			orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			o["pindah"] = orb
+		if o.has("pindah"):
+			o["pindah"].visible = swaps.has(i)
 		root.rotation = Vector3(-atan(W.SLOPE) if not r.air else clampf(r.vy * 0.02, -0.25, 0.25),
 				clampf(-r.vx * 0.035, -0.45, 0.45), clampf(-r.vx * 0.02, -0.25, 0.25))
 		var follow: float = 1.0 if not r.human else r.assist
 		root.rotation.y -= atan((Race.bend(r.d + 3.0) - Race.bend(r.d - 3.0)) / 6.0) * follow
+		root.rotation.y += swap_turn
 		var wobble: float = clampf(absf(r.knock) / 9.0, 0.0, 1.0) * sin(t * 24.0) * 0.16
 		root.rotation.z += clampf(-r.knock * 0.03, -0.3, 0.3)
 		o["spin"].scale = Vector3(1.0 - wobble, 1.0 + wobble, 1.0 - wobble)
@@ -933,12 +1001,12 @@ func _sync(dt: float) -> void:
 		elif tumbling.get(i, 0.0) > 0.0:    # gagal salto: badan tegak, diputar di bawah
 			gait = 0
 		W.pose(o, gait, r.speed, dt)
-		var riding: bool = race.phase == Race.Phase.RIDE and not r.air
+		var riding: bool = race.phase == Race.Phase.RIDE and not r.air and not swaps.has(i)
 		sprays[i].emitting = riding and gait >= 2
 		if riding and gait > 0:
 			var big: float = 1.0 + 0.7 * clampf(minf(r.giant * 3.0, (6.0 - r.giant) * 3.0), 0.0, 1.0)
 			_trail(i, r, gait, big)
-		elif r.air and not trail_points[i].is_empty() and trail_points[i][-1] != null:
+		elif (r.air or swaps.has(i)) and not trail_points[i].is_empty() and trail_points[i][-1] != null:
 			trail_points[i].append(null)
 		o["spin"].rotation.x = r.flip / Race.FLIP_TIME * TAU if r.flip >= 0.0 else 0.0
 		o["spin"].position.y = 0.8
@@ -972,27 +1040,28 @@ func _sync(dt: float) -> void:
 	for hub in blades:
 		hub.rotation.z = t * 0.9
 
+	var view: Vector3 = shown_at.get(race.local, Vector3(p.d, p.x, p.h))
 	# kamera mengikuti di belakang
-	var base: float = -p.d * W.SLOPE
+	var base: float = -view.x * W.SLOPE
 	var fast := clampf((p.speed - 26.0) / 22.0, 0.0, 1.0)
 	var over_gap := 0.0
 	for g in Race.GAPS:
-		if p.d > g - 22.0 and p.d < g + Race.GAP_LEN + 8.0:
+		if view.x > g - 22.0 and view.x < g + Race.GAP_LEN + 8.0:
 			over_gap = 1.0
 	lift = lerpf(lift, over_gap, minf(1.0, dt * 3.0))
-	var px: float = p.x + Race.bend(p.d)
+	var px: float = view.y + Race.bend(view.x)
 	cam_x = lerpf(cam_x, px, 1.0 - exp(-CAM_FOLLOW[data.cam_follow - 1] * dt))
 	cam_x = clampf(cam_x, px - 3.2, px + 3.2)    # jangan sampai keluar layar
 	fall_view = lerpf(fall_view, 1.0 if p.falling > 0.0 else 0.0, 1.0 - exp(-4.0 * dt))
 	cam_h = lerpf(cam_h, maxf(p.h, 0.0), 1.0 - exp(-4.0 * dt))
 	var far: float = CAM_DIST[data.cam_dist - 1]
-	var turn: float = (Race.bend(p.d + 10.0) - Race.bend(p.d - 4.0)) / 14.0
+	var turn: float = (Race.bend(view.x + 10.0) - Race.bend(view.x - 4.0)) / 14.0
 	cam_turn = lerpf(cam_turn, turn, 1.0 - exp(-CAM_FOLLOW[data.cam_follow - 1] * 1.4 * dt))
 	var back: float = 11.6 * far + fast * 0.6
 	back *= 1.0 - 0.65 * fall_view
-	cam.position = Vector3(cam_x - cam_turn * back, base + 6.8 * far + cam_h * 0.7 + lift * 4.0 + fall_view * 4.0, -p.d + back)
-	var aim := Vector3(cam_x + cam_turn * 9.0, base + 0.9 + cam_h * 0.6 - lift * 4.0, -p.d - 9.0)
-	cam.look_at(aim.lerp(Vector3(p.x + Race.bend(p.d), base + p.h + 1.0, -p.d), fall_view))
+	cam.position = Vector3(cam_x - cam_turn * back, base + 6.8 * far + cam_h * 0.7 + lift * 4.0 + fall_view * 4.0, -view.x + back)
+	var aim := Vector3(cam_x + cam_turn * 9.0, base + 0.9 + cam_h * 0.6 - lift * 4.0, -view.x - 9.0)
+	cam.look_at(aim.lerp(Vector3(view.y + Race.bend(view.x), base + p.h + 1.0, -view.x), fall_view))
 	cam.fov = lerpf(cam.fov, 63.0 + fast * 6.0, minf(1.0, dt * 4.0))
 	snow.position = cam.position + Vector3(0, 6, -16)
 	if not playing:
@@ -1002,7 +1071,7 @@ func _sync(dt: float) -> void:
 		fall_view = 0.0
 		var seat := W.at(0.0, 0.0)
 		cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 4.2, 13.0)
-		cam.look_at(seat + Vector3(0, -0.2, 0))
+		cam.look_at(seat + Vector3(0, -1.2, 0))
 		if ui.current == "shop":
 			cam.position = seat + Vector3(sin(t * 0.3) * 0.6, 4.6, 11.0)
 			cam.look_at(seat + Vector3(0, -1.2, 0))

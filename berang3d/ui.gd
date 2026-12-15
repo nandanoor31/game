@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 7
+const BUILD := 8
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -39,6 +39,9 @@ var menu_best: Label
 var shop_coins: Label
 var shop_list: GridContainer
 var shop_tab := 0
+var shop_page := 0
+var shop_pager: HBoxContainer
+var shop_page_label: Label
 var shop_tabs: Array = []
 var toggles := {}
 var lbl_drops: Label
@@ -348,13 +351,14 @@ func start_splash() -> void:
 
 func _menu() -> void:
 	var v := _column(pages["menu"])
+	v.add_theme_constant_override("separation", 16)
 	var top := _row(v)
 	menu_coins = _chip(top, "coin", "0")
 	_space(top)
 	var gear := _button(top, "Atur", BLUE, 30, 84)
 	gear.pressed.connect(func(): show_page("settings"))
-	_text(v, "BERANG", 108, Color(1.0, 0.86, 0.2), NAVY, 700)
-	var sub := _text(v, "MELUNCUR", 76, Color.WHITE, NAVY, 700)
+	_text(v, "BERANG", 92, Color(1.0, 0.86, 0.2), NAVY, 700)
+	var sub := _text(v, "MELUNCUR", 62, Color.WHITE, NAVY, 700)
 	sub.add_theme_constant_override("line_spacing", -20)
 	_space(v)
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
@@ -366,7 +370,7 @@ func _menu() -> void:
 	for row in rows:
 		for c in row.get_children():
 			if c is Button:
-				c.custom_minimum_size.y = 70
+				c.custom_minimum_size.y = 62
 	menu_best = _fit(_text(v, "", 28), 28)
 	for c in rows[0].get_children():
 		if c is Button:
@@ -397,12 +401,19 @@ func _map_picker(parent: Node, color: Color, outline: Color) -> void:
 	back.pressed.connect(func(): map_step.emit(-1))
 	next.pressed.connect(func(): map_step.emit(1))
 	map_labels.append(name_)
+	var lanes := _stepper(parent, "track", "Jalur", 0, 2, color, outline)
+	for c in lanes.get_children():
+		if c is Button:
+			c.custom_minimum_size.y = 62
+			c.pressed.connect(func(): map_step.emit(0))    # bangun ulang pemandangan
 	show_map()
 
 
 func show_map() -> void:
 	for l in map_labels:
 		l.text = Maps.LIST[save.map]["name"]
+	for s in steppers:    # nama jalur ikut tema
+		s.call()
 
 
 func _shop() -> void:
@@ -415,11 +426,12 @@ func _shop() -> void:
 	shop_coins = _chip(top, "coin", "0")
 	_space(v)
 	var tabs := _row(v, 10)
-	for n in 3:
-		var b := _button(tabs, ["Bantuan", "Warna", "Topi"][n], BLUE, 28, 84)
+	for n in 4:
+		var b := _button(tabs, ["Bantuan", "Warna", "Topi", "Gaya"][n], BLUE, 28, 84)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
 			shop_tab = n
+			shop_page = 0
 			_fill_shop())
 		shop_tabs.append(b)
 	shop_list = GridContainer.new()
@@ -427,6 +439,19 @@ func _shop() -> void:
 	shop_list.add_theme_constant_override("h_separation", 12)
 	shop_list.add_theme_constant_override("v_separation", 12)
 	v.add_child(shop_list)
+	shop_pager = _row(v, 12)
+	var prev := _button(shop_pager, "<", BLUE, 40, 72)
+	prev.custom_minimum_size.x = 110
+	shop_page_label = _text(shop_pager, "", 30, Color.WHITE, NAVY, 700)
+	shop_page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var more := _button(shop_pager, ">", BLUE, 40, 72)
+	more.custom_minimum_size.x = 110
+	prev.pressed.connect(func():
+		shop_page -= 1
+		_fill_shop())
+	more.pressed.connect(func():
+		shop_page += 1
+		_fill_shop())
 	var back := _button(v, "Kembali", BLUE)
 	back.pressed.connect(func(): show_page("menu"))
 
@@ -440,10 +465,13 @@ func _fill_shop() -> void:
 	for c in shop_list.get_children():
 		shop_list.remove_child(c)
 		c.queue_free()
-	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"]][shop_tab]
-	for it in Save.ITEMS:
-		if not it[1] in groups:
-			continue
+	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"], ["muka"]][shop_tab]
+	var list: Array = Save.ITEMS.filter(func(x): return x[1] in groups)
+	var pages_count := ceili(list.size() / 4.0)
+	shop_page = posmod(shop_page, pages_count)
+	shop_pager.visible = pages_count > 1
+	shop_page_label.text = "Halaman %d dari %d" % [shop_page + 1, pages_count]
+	for it in list.slice(shop_page * 4, shop_page * 4 + 4):
 		var p := PanelContainer.new()
 		var skin := _box(Color(0.97, 0.99, 1.0, 0.94), 28)
 		skin.set_content_margin_all(12)
@@ -525,7 +553,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.7.0", 24)
+	_text(v, "Versi 0.8.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -552,6 +580,8 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 			word = ["Mudah", "Sedang", "Sulit"][v]
 		elif key == "kind":
 			word = ["Klasik", "Mahkota", "Gugur", "Ombak"][v]
+		elif key == "track":
+			word = Maps.TRACKS[save.map][v]
 		elif key == "assist":
 			word = ["Mati", "Sebagian", "Penuh"][v]
 		shown.text = ("%s\n%s" if two else "%s: %s") % [label, word]

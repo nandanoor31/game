@@ -3,10 +3,14 @@ extends RefCounted
 
 const PATH := "user://simpanan.json"
 # [kode, kelompok, nama, keterangan, harga]
-# kelompok: alat = sekali beli, sekali = habis dipakai, warna/topi/ban = tampilan
+# kelompok: alat = sekali beli, sekali = habis dipakai, warna/topi/muka = tampilan
 const ITEMS := [
 	["magnet", "alat", "Magnet Air", "Tetesan lebih gampang kesedot", 220],
 	["gelembung", "alat", "Gelembung Awal", "Tabrakan pertama tidak bikin pelan", 160],
+	["dompet", "alat", "Dompet Tebal", "Koin balapan tambah seperempat", 400],
+	["salto_kilat", "alat", "Salto Kilat", "Salto berputar lebih cepat", 350],
+	["s_raksasa", "sekali", "Raksasa Start", "Mulai dengan badan raksasa", 80],
+	["s_ganda", "sekali", "Koin Dobel", "Koin balapan ini dobel", 70],
 	["s_perisai", "sekali", "Perisai Start", "Kebal 8 detik di awal", 40],
 	["s_turbo", "sekali", "Turbo Start", "Langsung ngebut saat mulai", 50],
 	["s_senjata", "sekali", "Senjata Start", "Mulai sudah pegang senjata", 60],
@@ -14,10 +18,23 @@ const ITEMS := [
 	["bulu_malam", "warna", "Bulu Malam", "Hitam kebiruan", 200],
 	["bulu_stroberi", "warna", "Bulu Stroberi", "Merah muda", 300],
 	["bulu_emas", "warna", "Bulu Sultan", "Emas mengilap", 900],
+	["bulu_hijau", "warna", "Bulu Lumut", "Hijau daun", 250],
+	["bulu_biru", "warna", "Bulu Laut", "Biru segar", 250],
+	["bulu_ungu", "warna", "Bulu Terong", "Ungu", 350],
+	["bulu_merah", "warna", "Bulu Cabai", "Merah menyala", 400],
 	["topi_pesta", "topi", "Topi Pesta", "Ulang tahun tiap hari", 150],
 	["topi_jerami", "topi", "Topi Jerami", "Santai di sungai", 250],
 	["topi_santa", "topi", "Topi Santa", "Cocok di salju", 350],
 	["mahkota", "topi", "Mahkota", "Raja perosotan", 1200],
+	["topi_koki", "topi", "Topi Koki", "Jago masak ikan", 200],
+	["helm", "topi", "Helm", "Aman dari benjol", 300],
+	["topi_penyihir", "topi", "Topi Penyihir", "Sim salabim", 450],
+	["topi_bajak", "topi", "Topi Bajak Laut", "Penguasa sungai", 600],
+	["kacamata", "muka", "Kacamata Hitam", "Sok keren", 150],
+	["pita", "muka", "Pita Merah", "Manis", 150],
+	["ransel", "muka", "Ransel", "Bekal di punggung", 250],
+	["headphone", "muka", "Headphone", "Meluncur sambil dengar lagu", 300],
+	["jubah", "muka", "Jubah", "Pahlawan perosotan", 700],
 ]
 
 var coins := 0
@@ -25,12 +42,13 @@ var best := 0
 var races := 0
 var owned := {}
 var stock := {}        # barang sekali pakai -> jumlah
-var look := {"warna": "", "topi": "", "ban": ""}
+var look := {"warna": "", "topi": "", "muka": ""}
 var assist := 2        # bantuan belok: 0 mati, 1 sebagian, 2 penuh
 var sound := true
 var music := true
 var vibrate := true
 var map := 0
+var track := 0         # jalur di dalam tema
 var ctrl := 0          # 0 = geser jari, 1 = tombol panah
 var sens := 3          # 1..5, untuk setir geser
 var sens_btn := 3      # 1..5, untuk tombol panah
@@ -76,6 +94,7 @@ func load_file() -> void:
 	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
 	kind = clampi(int(d.get("kind", 0)), 0, 3)
+	track = clampi(int(d.get("track", 0)), 0, 2)
 	flood_best = int(d.get("flood_best", 0))
 
 
@@ -85,7 +104,7 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist, "kind": kind, "flood_best": flood_best}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "flood_best": flood_best}))
 
 
 func item(id: String) -> Array:
@@ -133,4 +152,4 @@ func take_stock() -> Array:
 
 
 func my_look() -> Array:
-	return [look["warna"], look["topi"], look["ban"]]
+	return [look["warna"], look["topi"], look["muka"]]

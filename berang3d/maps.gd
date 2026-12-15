@@ -38,3 +38,29 @@ const LIST := [
 		"trail": Color(1.0, 0.70, 0.30, 0.55), "bits": Color(1.0, 0.55, 0.10), "bit_size": 0.08, "bit_speed": 2.0,
 		"fall": "Aduh, gosong!"},
 ]
+
+# tiga jalur tiap tema: 0 = asli, 1 = banyak tikungan, 2 = banyak jurang dan rintangan
+const TRACKS := [
+	["Turunan Utama", "Kelok Cemara", "Jurang Beruntun"],
+	["Aliran Utama", "Kelok Akar", "Air Terjun"],
+	["Pesisir Utama", "Tikungan Karang", "Tebing Ombak"],
+	["Lorong Utama", "Labirin Kristal", "Retakan Dalam"],
+	["Lereng Utama", "Sungai Magma", "Kawah Maut"],
+]
+
+
+static func gaps(map: int, track: int) -> Array:
+	var base: Array = LIST[map]["gaps"]
+	var out: Array = []
+	if track == 1:
+		for g in base:
+			if g + 130.0 < 2400.0:
+				out.append(g + 130.0)
+		return out
+	out = base.duplicate()
+	if track == 2:
+		for i in base.size() - 1:
+			if base[i + 1] - base[i] >= 400.0:
+				out.append((base[i] + base[i + 1]) * 0.5)
+		out.sort()
+	return out
