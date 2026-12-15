@@ -34,7 +34,7 @@ const DODGE_WARN := 0.7      # jeda sejak serangan "diumumkan" sampai kena; di s
 const DODGE_EVADE := 0.8     # lama gerakan elak melindungi
 const DODGE_COOLDOWN := 2.5
 const BOT_DODGE := [0.10, 0.30, 0.50]   # peluang lawan komputer berhasil menghindar
-const MAX_SPEED := 70.0    # batas laju turbo; turbo beruntun menumpuk laju dan lama api
+const MAX_SPEED := 60.0    # batas laju turbo; turbo beruntun menumpuk laju dan lama api
 const INK_RANGE := 70.0    # tinta hanya mengenai yang dekat (depan atau belakang)
 # empat ukuran tanjakan: rendah, sedang, tinggi, raksasa
 const RAMP_LENS := [7.0, 7.0, 10.0, 14.0]
@@ -1091,10 +1091,13 @@ func _move(i: int, dt: float) -> void:
 		var h_before := r.h
 		r.vy -= GRAV * dt
 		r.h += r.vy * dt
-		if r.high_jump and r.vy < 0.0 and r.h <= 0.6 and in_gap(r.d):
-			r.h = 0.6    # dari loncatan tinggi, memantul melewati jurang
-			r.vy = 10.0
-			return
+		if r.vy < 0.0 and not in_gap(r.d):
+			var top := ramp_height(r.d, r.x)
+			if top > 0.0 and r.h <= top:
+				# turun di atas tanjakan: mendarat di permukaannya, lalu lanjut menanjak
+				_land(i)
+				r.h = top
+				return
 		if r.h <= 0.0:
 			if in_gap(r.d):
 				if r.h < -5.0:

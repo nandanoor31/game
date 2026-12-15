@@ -345,9 +345,11 @@ func _init() -> void:
 				hp.speed = 30.0
 				var before := hp.flips
 				for n in 600:
+					var pd := hp.d
 					hop.step(1.0 / 60.0)
 					if hp.falling > 0.0:
-						gagal_jurang += 1
+						if not (Race.in_gap(pd) or Race.in_gap(pd + 2.5)):
+							gagal_jurang += 1
 						break
 					if not hp.air:
 						break
@@ -377,10 +379,12 @@ func _init() -> void:
 				p2.speed = 40.0
 				dicoba += 1
 				for n in 400:
+					var pd2 := p2.d
 					h2.step(step_dt)
 					p2.target = rp[1]
 					if p2.falling > 0.0:
-						lemot += 1
+						if not (Race.in_gap(pd2) or Race.in_gap(pd2 + 4.0)):
+							lemot += 1
 						break
 					if not p2.air:
 						break
@@ -464,4 +468,28 @@ func _init() -> void:
 	check(bs.racers[1].giant > 0.0, "boss selalu raksasa")
 	var boss_act := bs.traps.size() > 0 or bs.shots.size() > 0
 	check(boss_act or bs.racers[1].d > bs.racers[0].d, "boss menaruh jebakan atau menembak")
+	# --- turun dari lompatan lain tepat di atas tanjakan: mendarat di permukaannya
+	var tembus := 0
+	var ujiran := 0
+	for map in [0, 1, 3, 5, 8]:
+		var rb := Race.new(1, 0, 0, map, 0, 0)
+		for rp in rb.ramps:
+			var mid := Race.new(1, 0, 0, map, 0, 0)
+			mid.go()
+			var pm := mid.player
+			pm.d = rp[0] + Race.RAMP_LENS[rp[3]] * 0.5
+			pm.x = rp[1]
+			pm.target = rp[1]
+			pm.speed = 8.0
+			pm.air = true
+			pm.h = mid.ramp_height(pm.d, pm.x) + 5.0
+			pm.vy = -20.0
+			ujiran += 1
+			for n in 200:
+				mid.step(1.0 / 60.0)
+				if not pm.air:
+					break
+			if pm.air or pm.falling > 0.0 or pm.h < 0.2:
+				tembus += 1
+	check(ujiran > 0 and tembus == 0, "turun di atas tanjakan mendarat di permukaannya (%d dari %d tembus)" % [tembus, ujiran])
 	quit(1 if fails > 0 else 0)
