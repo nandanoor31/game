@@ -49,6 +49,7 @@ var music := true
 var vibrate := true
 var map := 0
 var track := 0         # jalur di dalam tema
+var stage := 0         # babak petualangan yang sedang dijalani
 var ctrl := 0          # 0 = geser jari, 1 = tombol panah
 var sens := 3          # 1..5, untuk setir geser
 var sens_btn := 3      # 1..5, untuk tombol panah
@@ -85,7 +86,8 @@ func load_file() -> void:
 	sound = bool(d.get("sound", true))
 	music = bool(d.get("music", true))
 	vibrate = bool(d.get("vibrate", true))
-	map = clampi(int(d.get("map", 0)), 0, 4)
+	map = clampi(int(d.get("map", 0)), 0, 9)
+	stage = maxi(0, int(d.get("stage", 0)))
 	ctrl = clampi(int(d.get("ctrl", 0)), 0, 1)
 	sens = clampi(int(d.get("sens", 3)), 1, 5)
 	sens_btn = clampi(int(d.get("sens_btn", 3)), 1, 5)
@@ -93,7 +95,7 @@ func load_file() -> void:
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
 	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
-	kind = clampi(int(d.get("kind", 0)), 0, 3)
+	kind = clampi(int(d.get("kind", 0)), 0, 4)
 	track = clampi(int(d.get("track", 0)), 0, 2)
 	flood_best = int(d.get("flood_best", 0))
 
@@ -104,7 +106,7 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "flood_best": flood_best}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best}))
 
 
 func item(id: String) -> Array:

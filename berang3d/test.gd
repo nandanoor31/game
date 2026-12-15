@@ -168,7 +168,7 @@ func _init() -> void:
 	check(absf(helped.player.x) < 0.05, "bantuan penuh: ikut jalan sendiri (%.2f m)" % helped.player.x)
 	var stuck := []
 	var Maps_ = load("res://maps.gd")
-	for map in 5:
+	for map in Maps_.LIST.size():
 		for track in 3:
 			var run := Race.new(1, 2, 0, map, 0, track)
 			run.go()
@@ -183,7 +183,14 @@ func _init() -> void:
 					break
 			if run.racers[1].finish <= 0.0 or run.racers[2].finish <= 0.0:
 				stuck.append("musuh tidak finis %d/%d" % [map, track])
-	check(stuck.is_empty(), "15 jalur bisa ditamatkan %s" % [stuck])
+	check(stuck.is_empty(), "30 jalur bisa ditamatkan %s" % [stuck])
+	var moves := true
+	var seen := {}
+	for n in 30:
+		var st: Dictionary = Maps_.stage(n)
+		seen["%d-%d" % [st["map"], st["track"]]] = true
+		moves = moves and st["map"] != Maps_.stage(n + 1)["map"]
+	check(moves and seen.size() == 30 and Maps_.TRACKS.size() == Maps_.LIST.size(), "petualangan: arena selalu berpindah, 30 babak beda semua")
 	var Save = load("res://save.gd")
 	var s = Save.new()
 	var keep := FileAccess.get_file_as_string(Save.PATH)

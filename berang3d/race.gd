@@ -21,7 +21,8 @@ const ISLAND := 3.5                        # setengah lebar pulau
 const FORK_LEN := 90.0
 # per peta: [besar tikungan, panjang tikungan, lurusan di antaranya, jumlah cabang]
 const ROADS := [[15.0, 115.0, 60.0, 3], [17.0, 110.0, 45.0, 3], [19.0, 105.0, 35.0, 4],
-		[21.0, 100.0, 22.0, 4], [23.0, 100.0, 12.0, 5]]
+		[21.0, 100.0, 22.0, 4], [23.0, 100.0, 12.0, 5],
+		[16.0, 130.0, 55.0, 3], [18.0, 100.0, 40.0, 4], [20.0, 95.0, 30.0, 4], [13.0, 75.0, 70.0, 5], [24.0, 140.0, 15.0, 4]]
 static var layout := 1       # acakan bentuk tanjakan; sama di kedua HP
 var gap_lanes: Array = []    # [d jurang, jalur panah]
 static var GAPS: Array = Maps.LIST[0]["gaps"]
@@ -445,11 +446,11 @@ func use(i := -1) -> bool:
 			for k in racers.size():
 				var gap := racers[k].d - r.d
 				if k != who and gap > -6.0 and gap < 40.0:
-					_hit(k, "bom")
+					_hit(k, "bom", who)
 		Item.PETIR:
 			for k in racers.size():
 				if k != who and racers[k].d > r.d:
-					_hit(k, "petir")
+					_hit(k, "petir", who)
 		Item.PERISAI:
 			r.shield = 7.0
 		Item.TURBO:
@@ -458,7 +459,7 @@ func use(i := -1) -> bool:
 		Item.BEKU:
 			var ahead := _ahead_of(who)
 			if ahead >= 0:
-				_hit(ahead, "beku")
+				_hit(ahead, "beku", who)
 		Item.TUKAR:
 			_swap(who)
 		Item.RAKSASA:
@@ -466,6 +467,7 @@ func use(i := -1) -> bool:
 		Item.TINTA:
 			for k in racers.size():
 				if k != who and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
+					events.append([who, "kena:%d:tinta" % k])
 					if racers[k].human:
 						racers[k].ink = 3.5
 						events.append([k, "tinta"])
@@ -504,6 +506,72 @@ func _swap(who: int) -> void:
 	events.append([k, "tukar"])
 
 
+## Kalau senjata dipencet sekarang: "" = manjur, selain itu alasan singkat kenapa tidak kena.
+func weapon_block(who: int) -> String:
+	var me := racers[who]
+	var k := _ahead_of(who)
+	match me.item:
+		Item.TUKAR:
+			if k < 0 or racers[k].falling > 0.0:
+				return "Jadi turbo"    # tidak ada yang bisa ditukar
+			if racers[k].giant > 0.0:
+				return "Raksasa!"
+			if racers[k].shield > 0.0:
+				return "Perisai!"
+		Item.RUDAL:
+			if k < 0:
+				return "Tidak ada"
+			if racers[k].d - me.d > 180.0:
+				return "Kejauhan"
+			return _guard(k)
+		Item.BEKU:
+			return "Tidak ada" if k < 0 else _guard(k)
+		Item.BATU:    # meluncur lurus: harus ada lawan di depan yang sejalur
+			return _any_hit(who, 2.0, 55.0, 2.0, "Belum pas")
+		Item.BOM:
+			return _any_hit(who, -6.0, 40.0, 99.0, "Kejauhan")
+		Item.PETIR:
+			return _any_hit(who, 0.0, 1.0e6, 99.0, "Tidak ada")
+		Item.PISANG, Item.LUMPUR:    # ditaruh di belakang
+			for i in racers.size():
+				var gap := me.d - racers[i].d
+				if i != who and not racers[i].stopped() and gap > 0.0 and gap < 60.0:
+					return ""
+			return "Belakang sepi"
+		Item.TINTA:
+			for i in racers.size():
+				if i != who and not racers[i].stopped() and racers[i].shield <= 0.0 and racers[i].ghost <= 0.0:
+					return ""
+			return "Tidak ada"
+	return ""
+
+
+## Alasan serangan ke pembalap k tidak mempan.
+func _guard(k: int) -> String:
+	var r := racers[k]
+	if r.giant > 0.0:
+		return "Raksasa!"
+	if r.shield > 0.0:
+		return "Perisai!"
+	if r.ghost > 0.0:
+		return "Tembus"
+	if r.bubble >= 0.35:
+		return "Gelembung!"
+	return ""
+
+
+## Cukup satu lawan dalam jangkauan yang mempan.
+func _any_hit(who: int, near: float, far: float, lane: float, none: String) -> String:
+	var why := none
+	for i in racers.size():
+		var gap := racers[i].d - racers[who].d
+		if i == who or racers[i].stopped() or gap <= near or gap >= far or absf(racers[i].x - racers[who].x) >= lane:
+			continue
+		why = _guard(i)
+		if why == "":
+			break
+	return why
+
 ## Pembalap terdekat di depan; -1 kalau tidak ada.
 func _ahead_of(who: int) -> int:
 	var best := -1
@@ -522,7 +590,7 @@ func _shot(what: int, d: float, x: float, who: int, target: int, life: float) ->
 
 
 ## Kena serangan: perisai menahan, gelembung pecah, selain itu melambat.
-func _hit(k: int, why: String) -> void:
+func _hit(k: int, why: String, by := -1) -> void:
 	var r := racers[k]
 	if r.stopped() or r.ghost > 0.0:
 		return
@@ -546,6 +614,8 @@ func _hit(k: int, why: String) -> void:
 		r.stun = 1.4
 		r.speed *= 0.4 if why != "lumpur" else 0.5
 	events.append([k, why])
+	if by >= 0 and by != k:    # pemasang boleh mengintip korbannya
+		events.append([by, "kena:%d:%s" % [k, why]])
 
 
 func _weapons(dt: float) -> void:
@@ -581,7 +651,7 @@ func _weapons(dt: float) -> void:
 			if k == s[4] or r.stopped() or r.ghost > 0.0:
 				continue
 			if absf(r.d - s[2]) < 2.2 and absf(r.x - s[3]) < 1.9:
-				_hit(k, "rudal" if s[1] == Item.RUDAL else "batu")
+				_hit(k, "rudal" if s[1] == Item.RUDAL else "batu", s[4])
 				r.knock += 7.0 if r.x >= s[3] else -7.0
 				gone = true
 				break
@@ -592,7 +662,7 @@ func _weapons(dt: float) -> void:
 			var r := racers[k]
 			if r.stopped() or r.air or r.ghost > 0.0 or absf(r.d - p[2]) > 1.5 or absf(r.x - p[3]) > 1.8:
 				continue
-			_hit(k, "pisang" if p[1] == Item.PISANG else "lumpur")
+			_hit(k, "pisang" if p[1] == Item.PISANG else "lumpur", p[4])
 			traps.erase(p)
 			break
 

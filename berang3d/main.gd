@@ -38,6 +38,7 @@ var layout := 1
 var map_id := 0             # peta yang dikirim tuan rumah (dipakai HP tamu)
 var track_id := 0           # jalur yang dikirim tuan rumah
 var double_coins := false   # pakai "Koin Dobel"
+const PETUALANGAN := 4      # pilihan mode di menu; aturannya memakai mode balapan biasa
 var sky_ref: ProceduralSkyMaterial
 var env_ref: Environment
 var sun_ref: DirectionalLight3D
@@ -188,6 +189,8 @@ func _start() -> void:
 	await get_tree().process_frame    # gambar pertama lintasan baru
 	loading = false
 	ui.show_loading(false)
+	if mode == "" and data.kind == PETUALANGAN:
+		ui.say("Babak %d: %s" % [data.stage + 1, Maps.LIST[Race.map_no]["name"]])
 	if away:    # diminimize saat masih memuat
 		_auto_pause()
 
@@ -272,10 +275,10 @@ func _failed(reason: String) -> void:
 func _host_start(count: int) -> void:
 	if net.friend == 0:
 		return
-	bots = maxi(count, 2) if data.kind == Race.Mode.GUGUR else count
+	bots = maxi(count, 2) if _plain_kind() == Race.Mode.GUGUR else count
 	looks = [data.my_look(), net.friend_look]
 	layout = randi()
-	net.start_game(bots, looks, data.map + Maps.LIST.size() * data.track, layout, data.kind)
+	net.start_game(bots, looks, data.map + Maps.LIST.size() * data.track, layout, _plain_kind())
 	_start()
 
 
@@ -352,6 +355,12 @@ func _finish() -> void:
 		if double_coins:
 			earned *= 2
 		data.flood_best = maxi(data.flood_best, meters)
+	var adventure: bool = mode == "" and data.kind == PETUALANGAN
+	var passed: bool = adventure and place <= 2 and (done or race.kind != Race.Mode.KLASIK)
+	var number: int = data.stage + 1
+	if passed:
+		earned += 50
+		data.stage += 1
 	data.coins += earned
 	data.best = maxi(data.best, me.drops)
 	data.races += 1
@@ -372,6 +381,14 @@ func _finish() -> void:
 			title = "Kesapu ombak!" if me.out else "Lolos dari ombak!"
 			detail = "Bertahan %d meter  |  rekor %d meter" % [meters, data.flood_best]
 	var again := "Gas lagi!"
+	if adventure:
+		title = "Babak %d tamat!" % number if passed else "Babak %d belum lolos" % number
+		if passed:
+			detail += "\nBerikutnya: %s" % Maps.LIST[Maps.stage(data.stage)["map"]]["name"]
+			again = "Lanjut babak %d" % (data.stage + 1)
+		else:
+			detail += "\nHarus masuk 2 besar untuk lanjut"
+			again = "Coba lagi"
 	if mode != "":
 		var mine: int = race.position_of(race.local)
 		var friend_place: int = race.position_of(1 - race.local)
@@ -476,17 +493,26 @@ func _new_race(preview := true) -> void:
 	var map: int = map_id if mode == "tamu" else data.map
 	var track: int = track_id if mode == "tamu" else data.track
 	Race.layout = layout
-	var kind: int = kind_id if mode == "tamu" else data.kind
+	var kind: int = kind_id if mode == "tamu" else _plain_kind()
+	var level: int = data.level
+	var wanted: int = data.bots
+	if mode == "" and data.kind == PETUALANGAN:    # arena dan aturan ditentukan babaknya
+		var st := Maps.stage(data.stage)
+		map = st["map"]
+		track = st["track"]
+		kind = st["kind"]
+		level = st["level"]
+		wanted = st["bots"]
 	if preview:
 		kind = Race.Mode.KLASIK
 	if mode == "":
 		# sistem gugur butuh lawan
-		var rivals: int = 3 if kind == Race.Mode.GUGUR and data.bots == 0 else data.bots
+		var rivals: int = 3 if kind == Race.Mode.GUGUR and wanted == 0 else wanted
 		race = Race.new(1, rivals, 0, map, kind, track)
 	else:
 		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map, kind, track)
-	_theme(map)
-	race.level = data.level
+	_theme(map, track)
+	race.level = level
 	if preview:    # layar menu: tidak perlu benda permainan sepanjang lintasan
 		for list in [race.drop_list, race.boxes, race.boosts, race.ramps, race.rocks]:
 			list.clear()
@@ -588,6 +614,7 @@ func _new_race(preview := true) -> void:
 	flip_angle.clear()
 	swaps.clear()
 	shown_at.clear()
+	_peek_stop()
 	stick_finger = -1
 	hold_dir = 0
 	paused = false
@@ -604,8 +631,12 @@ func _new_race(preview := true) -> void:
 	_sync(0.0)
 
 
-func _theme(map: int) -> void:
-	var th: Dictionary = Maps.LIST[map]
+func _plain_kind() -> int:
+	return Race.Mode.KLASIK if data.kind == PETUALANGAN else data.kind
+
+
+func _theme(map: int, track: int) -> void:
+	var th: Dictionary = Maps.theme(map, track)
 	sky_ref.sky_top_color = th["sky_top"]
 	sky_ref.sky_horizon_color = th["sky"]
 	sky_ref.ground_horizon_color = th["sky"]
@@ -756,11 +787,50 @@ func _process(delta: float) -> void:
 					net.send_state(race.pack())
 			race.events.clear()
 	_sync(dt)
+	_peek_update(dt)
 	if playing and not ended and (race.phase == Race.Phase.DONE or race.phase == Race.Phase.OVER):
 		if mode == "tuan":
 			net.send_state(race.pack())
 		_finish()
 
+
+const PEEK_TIME := 2.4
+const PEEK_NAMES := {"rudal": "Rudal", "batu": "Batu", "bom": "Bom salju", "petir": "Petir",
+		"pisang": "Pisang", "lumpur": "Lumpur", "beku": "Es beku", "tinta": "Tinta"}
+var peek_who := -1
+var peek_left := 0.0
+
+func _peek_start(victim: int, why: String) -> void:
+	if victim >= otters.size():
+		return
+	# kena beberapa sekaligus: sorot yang paling dekat
+	var me: float = race.racers[race.local].d
+	if peek_left > PEEK_TIME - 0.1 and absf(race.racers[peek_who].d - me) <= absf(race.racers[victim].d - me):
+		return
+	peek_who = victim
+	peek_left = PEEK_TIME
+	ui.show_peek(true, "%s kena!" % PEEK_NAMES.get(why, "Jebakan"))
+	_peek_move()
+
+func _peek_move() -> void:
+	var r: RefCounted = race.racers[peek_who]
+	var side := -1.6 if r.x > 0.0 else 1.6    # dari depan agak samping, ke arah tengah jalan
+	ui.peek_cam.position = W.at(r.d + 4.6, r.x + side, r.h + 2.7)
+	ui.peek_cam.look_at(W.at(r.d, r.x, r.h + 0.8))
+
+func _peek_update(dt: float) -> void:
+	if peek_left <= 0.0:
+		return
+	peek_left -= dt
+	if peek_left <= 0.0 or not playing or peek_who >= otters.size():
+		_peek_stop()
+	else:
+		_peek_move()
+
+func _peek_stop() -> void:
+	peek_left = 0.0
+	peek_who = -1
+	ui.show_peek(false)
 
 func _react_one(who: int, e: String) -> void:
 	if e == "fall" and who < trail_points.size():
@@ -779,6 +849,10 @@ func _react_one(who: int, e: String) -> void:
 	if e == "keluar" and who != race.local:
 		ui.say("Satu tersingkir!" if race.kind == Race.Mode.GUGUR else "Ada yang kesapu!")
 	if who != race.local:
+		return
+	if e.begins_with("kena:"):
+		var part := e.split(":")
+		_peek_start(int(part[1]), part[2])
 		return
 	match e:
 		"byur":
@@ -876,6 +950,7 @@ func _texts() -> void:
 	ui.set_flip(playing and up, left_air > Race.FLIP_TIME / me.flip_rate)
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
+	ui.set_blocked(race.weapon_block(race.local))
 	var rank := ""
 	var status := ""
 	var near := 0.0          # seberapa dekat ombak, 0..1

@@ -3,6 +3,7 @@ extends RefCounted
 
 const Race := preload("res://race.gd")
 const W := preload("res://world3d.gd")
+const Extra := preload("res://scenery2.gd")
 
 
 static func glow(parent: Node3D, mesh: Mesh, c: Color, pos: Vector3, scale := Vector3.ONE,
@@ -22,6 +23,8 @@ static func _part(out: ArrayMesh, mesh: Mesh, c: Color, pos: Vector3, basis := B
 
 ## Satu "pohon" khas peta, dipakai berulang kali.
 static func _tree(map: int) -> ArrayMesh:
+	if map >= 5:
+		return Extra.tree(map)
 	var out := ArrayMesh.new()
 	match map:
 		0:
@@ -83,6 +86,7 @@ static func build(parent: Node3D, map: int, sampai := Race.LENGTH) -> Array[Node
 		parent.add_child(n)
 		d0 += 100.0
 
+	Extra.overhead(parent, map, Race.trek, sampai)
 	_verge(parent, map, rng, sampai)
 	var blades := _landmarks(parent, map, rng, sampai)
 	_far(parent, map, rng, sampai)
@@ -97,6 +101,9 @@ static func _verge(parent: Node3D, map: int, rng: RandomNumberGenerator, sampai:
 			continue
 		var x := (1.0 if i % 2 == 0 else -1.0) * rng.randf_range(15.5, 19.0)
 		var k := rng.randf_range(0.6, 1.5)
+		if map >= 5:
+			Extra.verge(parent, map, rng, i, d, x, k)
+			continue
 		match map:
 			0:
 				if i % 3 == 0:
@@ -132,7 +139,11 @@ static func _landmarks(parent: Node3D, map: int, rng: RandomNumberGenerator, sam
 	var i := 0
 	while d < sampai + 100.0:
 		var side := 1.0 if i % 2 == 0 else -1.0
-		match map:
+		if map >= 5:
+			Extra.landmark(parent, map, rng, d, side, i)
+		match mini(map, 5):
+			5:
+				pass
 			0, 1:
 				if i % 3 == 1:
 					blades.append(_windmill(parent, W.at(d, side * 30.0, -0.5)))
@@ -171,6 +182,9 @@ static func _far(parent: Node3D, map: int, rng: RandomNumberGenerator, sampai: f
 		for side in [-1.0, 1.0]:
 			var h := rng.randf_range(40.0, 75.0)
 			var base := Vector3(side * rng.randf_range(85.0, 130.0) + Race.bend(d), -d * W.SLOPE, -d)
+			if map >= 5:
+				Extra.far(parent, map, rng, d, side, h, base)
+				continue
 			match map:
 				0:
 					W.add(parent, W.cone(h * 0.75, 0.0, h, 7), Color(0.66, 0.62, 0.68), base + Vector3(0, h * 0.5 - 6.0, 0))
@@ -241,6 +255,9 @@ static func _volcano(parent: Node3D, pos: Vector3, h: float) -> void:
 
 ## Rintangan di lintasan. Mengembalikan bagian yang perlu dianimasikan (api), atau null.
 static func obstacle(parent: Node3D, map: int, d: float, x: float, r: float, n: int) -> Node3D:
+	if map >= 5:
+		Extra.obstacle(parent, map, d, x, r, n)
+		return null
 	match map:
 		1:    # batang kayu hanyut
 			var side := Vector3(0, 0, PI / 2.0)

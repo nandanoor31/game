@@ -98,7 +98,7 @@ static func _finish(parent: Node3D, st: SurfaceTool) -> void:
 ## Tanah dibuat dari kisi titik yang dihitung sekali saja, supaya ganti peta tidak macet.
 ## sampai < 0 berarti seluruh lintasan; layar menu cukup bagian depannya.
 static func terrain(parent: Node3D, sampai := -1.0) -> void:
-	var th: Dictionary = Maps.LIST[Race.map_no]
+	var th: Dictionary = Maps.theme(Race.map_no, Race.trek)
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.85
@@ -173,7 +173,7 @@ static func terrain(parent: Node3D, sampai := -1.0) -> void:
 static func cliffs(parent: Node3D, sampai := 1.0e9) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
-	var th: Dictionary = Maps.LIST[Race.map_no]
+	var th: Dictionary = Maps.theme(Race.map_no, Race.trek)
 	for g in Race.GAPS:
 		if g > sampai:
 			continue
@@ -218,7 +218,7 @@ static func cliffs(parent: Node3D, sampai := 1.0e9) -> void:
 
 ## Pulau pemisah dua cabang jalan.
 static func island(parent: Node3D, d0: float, d1: float) -> void:
-	var th: Dictionary = Maps.LIST[Race.map_no]
+	var th: Dictionary = Maps.theme(Race.map_no, Race.trek)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)

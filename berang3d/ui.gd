@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 8
+const BUILD := 9
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -36,6 +36,7 @@ var apk_siap := false
 
 var menu_coins: Label
 var menu_best: Label
+var menu_rows: Array = []   # pilihan yang disembunyikan saat petualangan
 var shop_coins: Label
 var shop_list: GridContainer
 var shop_tab := 0
@@ -114,6 +115,14 @@ func setup(data: RefCounted) -> void:
 
 ## Keterangan singkat mode yang dipilih.
 func _show_best() -> void:
+	var adventure: bool = save.kind == 4
+	for row in menu_rows:
+		row.visible = not adventure
+	if adventure:
+		var st := Maps.stage(save.stage)
+		menu_best.text = "Babak %d\n%s  -  %s\nMasuk 2 besar untuk lanjut" % [save.stage + 1,
+				Maps.LIST[st["map"]]["name"], Maps.TRACKS[st["map"]][st["track"]]]
+		return
 	menu_best.text = ["Rekor tetesan: %d" % save.best, "Pegang mahkota paling lama",
 			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best][save.kind]
 
@@ -363,18 +372,21 @@ func _menu() -> void:
 	_space(v)
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
 	btn_update.pressed.connect(_unduh_atau_pasang)
-	_map_picker(v, Color.WHITE, NAVY)
-	var rows := [_stepper(v, "kind", "Mode", 0, 3, Color(1.0, 0.89, 0.2), NAVY),
+	var picker := _map_picker(v, Color.WHITE, NAVY)
+	var rows := [_stepper(v, "kind", "Mode", 0, 4, Color(1.0, 0.89, 0.2), NAVY),
 			_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY),
 			_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)]
 	for row in rows:
 		for c in row.get_children():
 			if c is Button:
 				c.custom_minimum_size.y = 62
+	menu_rows = [picker[0], picker[1], rows[1], rows[2]]
 	menu_best = _fit(_text(v, "", 28), 28)
 	for c in rows[0].get_children():
 		if c is Button:
-			c.pressed.connect(func(): _show_best.call_deferred())
+			c.pressed.connect(func():
+				_show_best()
+				map_step.emit(0))    # pemandangan ikut mode
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
 	go.resized.connect(func(): go.pivot_offset = go.size * 0.5)
@@ -390,7 +402,7 @@ func _menu() -> void:
 	shop.pressed.connect(func(): show_page("shop"))
 
 
-func _map_picker(parent: Node, color: Color, outline: Color) -> void:
+func _map_picker(parent: Node, color: Color, outline: Color) -> Array:
 	var row := _row(parent, 12)
 	var back := _button(row, "<", BLUE, 40, 90)
 	back.custom_minimum_size.x = 96
@@ -407,6 +419,7 @@ func _map_picker(parent: Node, color: Color, outline: Color) -> void:
 			c.custom_minimum_size.y = 62
 			c.pressed.connect(func(): map_step.emit(0))    # bangun ulang pemandangan
 	show_map()
+	return [row, lanes]
 
 
 func show_map() -> void:
@@ -553,7 +566,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.8.0", 24)
+	_text(v, "Versi 0.9.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -579,7 +592,7 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 		elif key == "level":
 			word = ["Mudah", "Sedang", "Sulit"][v]
 		elif key == "kind":
-			word = ["Klasik", "Mahkota", "Gugur", "Ombak"][v]
+			word = ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan"][v]
 		elif key == "track":
 			word = Maps.TRACKS[save.map][v]
 		elif key == "assist":
@@ -727,6 +740,75 @@ func set_racers(count: int, mine: int) -> void:
 		bar_marks[i].add_theme_stylebox_override("panel", _box(colors[i], 15))
 		if i == mine:
 			bar_marks[i].move_to_front()
+
+
+## Jendela intip korban jebakan; dibuat sekali, dipakai berulang.
+var peek: PanelContainer
+var peek_cam: Camera3D
+var peek_view: SubViewport
+var peek_label: Label
+
+func _build_peek() -> void:
+	peek = PanelContainer.new()
+	peek.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(1, 1, 1, 0.97)
+	s.set_corner_radius_all(22)
+	s.set_content_margin_all(8)
+	s.shadow_color = Color(0, 0, 0, 0.3)
+	s.shadow_size = 8
+	peek.add_theme_stylebox_override("panel", s)
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	peek.add_child(v)
+	var box := SubViewportContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(box)
+	peek_view = SubViewport.new()
+	peek_view.size = Vector2i(320, 230)
+	peek_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	box.add_child(peek_view)
+	peek_cam = Camera3D.new()
+	peek_cam.fov = 55.0
+	peek_view.add_child(peek_cam)
+	peek_label = Label.new()
+	peek_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	peek_label.add_theme_font_size_override("font_size", 24)
+	peek_label.add_theme_color_override("font_color", Color(0.08, 0.2, 0.4))
+	v.add_child(peek_label)
+	var page: Control = pages["hud"]
+	page.add_child(peek)
+	peek.visible = false
+
+func show_peek(on: bool, text := "") -> void:
+	if peek == null:
+		if not on:
+			return
+		_build_peek()
+	peek.visible = on
+	peek_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	if on:
+		peek_label.text = text
+		peek_cam.current = true
+		peek.reset_size()
+		var wide := peek.get_viewport_rect().size.x    # tengah atas, di bawah nomor urutan
+		peek.global_position = Vector2((wide - peek.get_combined_minimum_size().x) * 0.5, 134.0)
+
+
+## Tombol senjata abu-abu bertanda silang kalau sekarang tidak akan mempan (tetap bisa dipencet).
+var weapon_cross: Label
+
+func set_blocked(why: String) -> void:
+	if weapon_cross == null:
+		if why == "":
+			return
+		weapon_cross = _text(weapon, "X", 110, Color(1.0, 0.25, 0.2), Color.WHITE, 700)
+		weapon_cross.position = Vector2(0, 0)
+		weapon_cross.size = Vector2(180, 130)
+	weapon_cross.visible = why != ""
+	weapon.self_modulate = Color(0.62, 0.95, 0.55) if why != "" else Color.WHITE
+	weapon_icon.modulate = Color(0.55, 0.55, 0.55) if why != "" else Color.WHITE
+	weapon_name.text = why if why != "" else (Race.NAMES[weapon_now] if weapon_now > 0 else "")
 
 
 func set_weapon(item: int, ink_time: float) -> void:
@@ -915,6 +997,7 @@ func _result() -> void:
 
 func result(title: String, detail: String, coins: int, again := "Gas lagi!") -> void:
 	btn_again.visible = again != ""
+	btn_again.text = again
 	res_title.text = title
 	res_text.text = detail
 	res_coins.text = "+%d" % coins
