@@ -30,6 +30,9 @@ const GAP_LEN := 32.0
 const RAMP_LEN := 7.0
 const RAMP_H := 2.4
 const GRAV := 22.0
+const BRAKE_RATE := 30.0     # laju yang hilang tiap detik saat rem ditahan
+const BRAKE_MIN := 12.0      # rem tidak bisa menghentikan total
+const BRAKE_FULL := 2.5      # napas rem penuh (detik)
 const DODGE_WARN := 0.7      # jeda sejak serangan "diumumkan" sampai kena; di sinilah tombol elak muncul
 const DODGE_EVADE := 0.8     # lama gerakan elak melindungi
 const DODGE_COOLDOWN := 2.5
@@ -78,6 +81,9 @@ class Racer:
 	var alert := 0.0       # ada serangan yang akan kena: tombol elak menyala
 	var evade := 0.0       # sedang menghindar: serangan berikutnya tidak kena
 	var dodge_cd := 0.0
+	var braking := false     # tombol rem sedang ditahan
+	var skid := false        # rem benar-benar bekerja
+	var brake_left := 2.5   # sisa napas rem
 	var high_jump := false    # loncatan tinggi: tidak bisa tercebur saat mendarat
 	var magnet := 0.0
 	var pull := 0.0
@@ -664,6 +670,12 @@ func _dodged(k: int, by: int) -> bool:
 	return false
 
 
+## Tahan atau lepas rem.
+func brake(on: bool, i := -1) -> void:
+	var who := local if i < 0 else i
+	racers[who].braking = on
+
+
 ## Tombol elak: hanya jalan kalau ada serangan yang akan kena.
 func dodge(i := -1) -> bool:
 	var who := local if i < 0 else i
@@ -1068,7 +1080,15 @@ func _move(i: int, dt: float) -> void:
 		cruise = 14.0
 	if r.ghost > 0.0:
 		cruise = 16.0
-	if not r.air:
+	r.skid = false
+	if r.braking and not r.air and r.brake_left > 0.0 and r.stun <= 0.0 and r.frozen <= 0.0:
+		r.skid = true
+		r.brake_left = maxf(0.0, r.brake_left - dt)
+		r.speed = minf(r.speed, maxf(BRAKE_MIN, r.speed - BRAKE_RATE * dt))
+		r.boost = 0.0
+	else:
+		r.brake_left = minf(BRAKE_FULL, r.brake_left + dt * 0.8)
+	if not r.air and not r.skid:
 		r.speed += (cruise - r.speed) * minf(1.0, dt * 0.5)
 	var before := r.d
 	r.d += r.speed * dt
@@ -1309,7 +1329,7 @@ func pack() -> Array:
 	for r in racers:
 		out.append([r.d, r.x, r.h, r.vy, r.vx, r.speed, r.bubble, r.air, r.boost, r.flip,
 				0, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
-				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist, r.out, r.out_time, r.held, r.frozen, r.giant, r.alert])
+				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist, r.out, r.out_time, r.held, r.frozen, r.giant, r.alert, r.brake_left, r.skid])
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
@@ -1358,6 +1378,8 @@ func unpack(data: Array) -> void:
 		r.frozen = v[28]
 		r.giant = v[29]
 		r.alert = v[30]
+		r.brake_left = v[31]
+		r.skid = v[32]
 	for i in mini(data[3].size(), boxes.size()):
 		boxes[i][2] = data[3][i]
 	shots = data[4]

@@ -84,7 +84,7 @@ func _ready() -> void:
 	_environment()
 	data = Save.new()
 	data.load_file()
-	for n in ["drop", "pop", "hit", "boost", "jump", "land", "splash", "fall", "win", "kena", "music"]:
+	for n in ["drop", "pop", "hit", "boost", "jump", "land", "splash", "fall", "win", "kena", "rem", "music"]:
 		var p := AudioStreamPlayer.new()
 		var s: AudioStreamWAV = load("res://sfx/%s.wav" % n)
 		if n == "music":
@@ -320,6 +320,8 @@ func _from_friend(kind: String, value: float) -> void:
 			race.use(1)
 		"elak":
 			race.dodge(1)
+		"rem":
+			race.brake(value > 0.5, 1)
 
 
 func _from_host_state(state: Array) -> void:
@@ -793,7 +795,30 @@ func _steer_update(dt: float) -> void:
 	if mode == "tamu":
 		net.send_input("tombol", push)
 
+var brake_finger := -1
+
+
+func _brake(on: bool) -> void:
+	if mode == "tamu":
+		net.send_input("rem", 1.0 if on else 0.0)
+	else:
+		race.brake(on)
+	if on and not race.player.air:
+		_sfx("rem")
+
+
 func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		if e.pressed and playing and not paused and ui.current == "hud" and ui.brake_hit(e.position):
+			brake_finger = e.index
+			_brake(true)
+			get_viewport().set_input_as_handled()
+			return
+		if not e.pressed and e.index == brake_finger:
+			brake_finger = -1
+			_brake(false)
+			get_viewport().set_input_as_handled()
+			return
 	if e is InputEventScreenTouch and e.pressed and playing and not paused and ui.current == "hud" and ui.dodge_hit(e.position):
 		if mode == "tamu":
 			net.send_input("elak", 0.0)
@@ -1050,6 +1075,10 @@ func _texts() -> void:
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
 	ui.set_blocked(race.weapon_block(race.local))
+	if brake_finger >= 0 and (not playing or paused):
+		brake_finger = -1
+		_brake(false)
+	ui.set_brake(playing and race.phase == Race.Phase.RIDE and me.finish <= 0.0, me.brake_left / Race.BRAKE_FULL, me.skid, not me.air)
 	ui.set_dodge(playing and race.phase == Race.Phase.RIDE and me.alert > 0.0 and (mode == "tamu" or me.dodge_cd <= 0.0))
 	var rank := ""
 	var status := ""
@@ -1154,6 +1183,8 @@ func _sync(dt: float) -> void:
 		var follow: float = 1.0 if not r.human else r.assist
 		root.rotation.y -= atan((Race.bend(r.d + 3.0) - Race.bend(r.d - 3.0)) / 6.0) * follow
 		root.rotation.y += swap_turn
+		if r.skid:    # badan condong ke belakang saat mengerem
+			root.rotation.x += 0.35
 		if dodging.has(i):    # guling ke samping
 			dodging[i] -= dt
 			var roll: float = 1.0 - dodging[i] / 0.6
@@ -1183,7 +1214,7 @@ func _sync(dt: float) -> void:
 			gait = 0
 		W.pose(o, gait, r.speed, dt)
 		var riding: bool = race.phase == Race.Phase.RIDE and not r.air and not swaps.has(i)
-		sprays[i].emitting = riding and gait >= 2
+		sprays[i].emitting = riding and (gait >= 2 or r.skid)
 		if riding and gait > 0:
 			var big: float = 1.0 + 0.7 * clampf(minf(r.giant * 3.0, (6.0 - r.giant) * 3.0), 0.0, 1.0)
 			_trail(i, r, gait, big)

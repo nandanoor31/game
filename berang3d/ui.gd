@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 12
+const BUILD := 13
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -76,6 +76,8 @@ var arrow_gap: Control
 var stick_ring: Panel
 var btn_flip: Button
 var btn_dodge: Button
+var btn_brake: Button
+var brake_bar: ProgressBar
 var stick_knob: Panel
 var settings_from := "menu"
 var steppers: Array = []
@@ -575,7 +577,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.12.0", 24)
+	_text(v, "Versi 0.13.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -683,6 +685,25 @@ func _hud() -> void:
 	btn_dodge.offset_bottom = -510
 	btn_dodge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn_dodge.visible = false
+	btn_brake = _button(page, "REM", Color(0.85, 0.27, 0.27), 44, 180)
+	btn_brake.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	btn_brake.offset_left = 40
+	btn_brake.offset_right = 236
+	btn_brake.offset_top = -690
+	btn_brake.offset_bottom = -510
+	btn_brake.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn_brake.visible = false
+	brake_bar = ProgressBar.new()
+	brake_bar.max_value = 1.0
+	brake_bar.show_percentage = false
+	brake_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	brake_bar.offset_left = 40
+	brake_bar.offset_right = 236
+	brake_bar.offset_top = -722
+	brake_bar.offset_bottom = -698
+	brake_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brake_bar.visible = false
+	page.add_child(brake_bar)
 	arrow_gap = Control.new()
 	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arrow_gap.custom_minimum_size.y = 210
@@ -898,6 +919,19 @@ func _draw_flip(c: Control) -> void:
 func set_flip(shown: bool, safe: bool) -> void:
 	btn_flip.visible = shown
 	btn_flip.modulate = Color.WHITE if safe else Color(0.55, 0.55, 0.6, 0.8)
+
+
+func set_brake(shown: bool, frac: float, active: bool, usable: bool) -> void:
+	btn_brake.visible = shown
+	brake_bar.visible = shown
+	brake_bar.value = frac
+	btn_brake.modulate = Color.WHITE if usable and frac > 0.02 else Color(0.55, 0.55, 0.6, 0.8)
+	btn_brake.pivot_offset = Vector2(98, 90)
+	btn_brake.scale = Vector2(0.92, 0.92) if active else Vector2.ONE
+
+
+func brake_hit(pos: Vector2) -> bool:
+	return btn_brake.visible and btn_brake.get_global_rect().grow(30).has_point(pos)
 
 
 func set_dodge(shown: bool) -> void:

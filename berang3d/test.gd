@@ -492,4 +492,30 @@ func _init() -> void:
 			if pm.air or pm.falling > 0.0 or pm.h < 0.2:
 				tembus += 1
 	check(ujiran > 0 and tembus == 0, "turun di atas tanjakan mendarat di permukaannya (%d dari %d tembus)" % [tembus, ujiran])
+	# --- rem
+	var rm := Race.new(1, 0, 0, 0, 0, 0)
+	rm.go()
+	rm.racers[0].speed = 50.0
+	rm.brake(true)
+	for n in 60:
+		rm.step(1.0 / 60.0)
+	check(rm.racers[0].skid and rm.racers[0].speed < 24.0 and rm.racers[0].speed >= Race.BRAKE_MIN, "rem menurunkan laju tapi tidak sampai berhenti (%.1f)" % rm.racers[0].speed)
+	check(rm.racers[0].brake_left < Race.BRAKE_FULL - 0.8, "rem memakai napas")
+	for n in 130:
+		rm.step(1.0 / 60.0)
+	check(rm.racers[0].brake_left <= 0.05 and not rm.racers[0].skid and rm.racers[0].speed >= Race.BRAKE_MIN, "napas rem habis: rem berhenti bekerja")
+	rm.brake(false)
+	for n in 120:
+		rm.step(1.0 / 60.0)
+	check(rm.racers[0].brake_left > 1.0, "napas rem terisi lagi")
+	var kop := Race.new(1, 0, 0, 0, 0, 0)
+	kop.unpack(rm.pack())
+	check(absf(kop.racers[0].brake_left - rm.racers[0].brake_left) < 0.01, "napas rem sampai ke HP tamu")
+	var ud := Race.new(1, 0, 0, 0, 0, 0)
+	ud.go()
+	ud.racers[0].air = true
+	ud.racers[0].speed = 40.0
+	ud.brake(true)
+	ud.step(1.0 / 60.0)
+	check(not ud.racers[0].skid and ud.racers[0].speed > 39.0, "rem tidak bekerja di udara")
 	quit(1 if fails > 0 else 0)
