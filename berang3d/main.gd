@@ -529,7 +529,7 @@ func _new_race(preview := true) -> void:
 	for b in race.boosts:
 		W.boost_arrow(world, b[0], b[1])
 	for r in race.ramps:
-		W.ramp(world, r[0], r[1], r[2])
+		W.ramp(world, r[0], r[1], r[2], r[3])
 	flickers.clear()
 	for n in race.rocks.size():
 		var k: Array = race.rocks[n]
@@ -1128,14 +1128,15 @@ func _sync(dt: float) -> void:
 	cam_x = lerpf(cam_x, px, 1.0 - exp(-CAM_FOLLOW[data.cam_follow - 1] * dt))
 	cam_x = clampf(cam_x, px - 3.2, px + 3.2)    # jangan sampai keluar layar
 	fall_view = lerpf(fall_view, 1.0 if p.falling > 0.0 else 0.0, 1.0 - exp(-4.0 * dt))
-	cam_h = lerpf(cam_h, maxf(p.h, 0.0), 1.0 - exp(-4.0 * dt))
+	cam_h = lerpf(cam_h, maxf(p.h, 0.0), 1.0 - exp(-(4.0 if p.h < 8.0 else 10.0) * dt))
+	var soar := maxf(0.0, cam_h - 8.0)
 	var far: float = CAM_DIST[data.cam_dist - 1]
 	var turn: float = (Race.bend(view.x + 10.0) - Race.bend(view.x - 4.0)) / 14.0
 	cam_turn = lerpf(cam_turn, turn, 1.0 - exp(-CAM_FOLLOW[data.cam_follow - 1] * 1.4 * dt))
 	var back: float = 11.6 * far + fast * 0.6
 	back *= 1.0 - 0.65 * fall_view
-	cam.position = Vector3(cam_x - cam_turn * back, base + 6.8 * far + cam_h * 0.7 + lift * 4.0 + fall_view * 4.0, -view.x + back)
-	var aim := Vector3(cam_x + cam_turn * 9.0, base + 0.9 + cam_h * 0.6 - lift * 4.0, -view.x - 9.0)
+	cam.position = Vector3(cam_x - cam_turn * back, base + 6.8 * far + cam_h * 0.7 + soar * 0.3 + lift * 4.0 + fall_view * 4.0, -view.x + back)
+	var aim := Vector3(cam_x + cam_turn * 9.0, base + 0.9 + cam_h * 0.6 + soar * 0.38 - lift * 4.0, -view.x - 9.0)
 	cam.look_at(aim.lerp(Vector3(view.y + Race.bend(view.x), base + p.h + 1.0, -view.x), fall_view))
 	cam.fov = lerpf(cam.fov, 63.0 + fast * 6.0, minf(1.0, dt * 4.0))
 	snow.position = cam.position + Vector3(0, 6, -16)

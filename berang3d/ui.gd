@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 9
+const BUILD := 10
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -566,7 +566,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.9.0", 24)
+	_text(v, "Versi 0.10.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -795,21 +795,19 @@ func show_peek(on: bool, text := "") -> void:
 		peek.global_position = Vector2((wide - peek.get_combined_minimum_size().x) * 0.5, 134.0)
 
 
-## Tombol senjata abu-abu bertanda silang kalau sekarang tidak akan mempan (tetap bisa dipencet).
-var weapon_cross: Label
+## Tombol senjata jadi abu-abu kalau sekarang tidak akan mempan: gambar dan namanya
+## tetap kelihatan, dan tetap bisa dipencet untuk membuang senjata.
+var weapon_gray: ShaderMaterial
 
 func set_blocked(why: String) -> void:
-	if weapon_cross == null:
-		if why == "":
-			return
-		weapon_cross = _text(weapon, "X", 110, Color(1.0, 0.25, 0.2), Color.WHITE, 700)
-		weapon_cross.position = Vector2(0, 0)
-		weapon_cross.size = Vector2(180, 130)
-	weapon_cross.visible = why != ""
-	weapon.self_modulate = Color(0.62, 0.95, 0.55) if why != "" else Color.WHITE
-	weapon_icon.modulate = Color(0.55, 0.55, 0.55) if why != "" else Color.WHITE
-	weapon_name.text = why if why != "" else (Race.NAMES[weapon_now] if weapon_now > 0 else "")
-
+	if weapon_gray == null:
+		var code := Shader.new()
+		code.code = "shader_type canvas_item;\nvoid fragment() {\n\tfloat g = dot(COLOR.rgb, vec3(0.3, 0.59, 0.11));\n\tCOLOR.rgb = vec3(g * 0.7 + 0.2);\n}"
+		weapon_gray = ShaderMaterial.new()
+		weapon_gray.shader = code
+	var use: ShaderMaterial = weapon_gray if why != "" else null
+	weapon.material = use
+	weapon_icon.material = use
 
 func set_weapon(item: int, ink_time: float) -> void:
 	if ink_time > ink_left + 0.5:    # baru kena: bentuk cipratan baru

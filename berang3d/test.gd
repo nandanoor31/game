@@ -324,4 +324,54 @@ func _init() -> void:
 	var copy := Race.new(2, 1, 1)
 	copy.unpack(two.pack())
 	check(copy.racers[1].ink > 0.0, "tinta dan keadaan lain sampai ke HP tamu")
+	var besar := []
+	var gagal_jurang := 0
+	var tingkat := {}
+	for map in 10:
+		for trk in 3:
+			var hop := Race.new(1, 0, 0, map, 0, trk)
+			for rp in hop.ramps:
+				tingkat[rp[3]] = true
+				if rp[3] < 2:
+					continue
+				hop = Race.new(1, 0, 0, map, 0, trk)
+				hop.go()
+				var hp := hop.player
+				hp.d = rp[0] + Race.RAMP_LENS[rp[3]] - 0.2
+				hp.x = rp[1]
+				hp.target = rp[1]
+				hp.speed = 30.0
+				var before := hp.flips
+				for n in 600:
+					hop.step(1.0 / 60.0)
+					if hp.falling > 0.0:
+						gagal_jurang += 1
+						break
+					if not hp.air:
+						break
+					var left := (hp.vy + sqrt(maxf(0.0, hp.vy * hp.vy + 2.0 * Race.GRAV * hp.h))) / Race.GRAV
+					if hp.flip < 0.0 and left > Race.FLIP_TIME + 0.05:
+						hop.flip(0)
+				if rp[3] == 3:
+					besar.append(hp.flips - before)
+	check(tingkat.size() == 4, "tanjakan ada 4 ukuran")
+	check(not besar.is_empty() and besar.min() >= 5 and besar.max() <= 7, "tanjakan raksasa cukup untuk 5-7 salto (%d sampai %d)" % [besar.min(), besar.max()])
+	check(gagal_jurang == 0, "loncatan tinggi tidak pernah tercebur (%d)" % gagal_jurang)
+
+	for lv in 3:
+		var bt := Race.new(1, 3, 0, 1)
+		bt.level = lv
+		bt.go()
+		var jatuh := 0
+		for n in 60 * 90:
+			bt.player.d = minf(bt.player.d, Race.LENGTH - 30.0)
+			bt.step(1.0 / 60.0)
+			for e in bt.events:
+				if e[0] > 0 and e[1] == "tumble":
+					jatuh += 1
+			bt.events.clear()
+		var salto := 0
+		for b in bt.racers.slice(1):
+			salto += b.flips
+		check(salto > 0, "lawan tingkat %d bisa salto (%d kali, gedubrak %d)" % [lv, salto, jatuh])
 	quit(1 if fails > 0 else 0)

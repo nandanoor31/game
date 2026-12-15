@@ -30,6 +30,12 @@ const GAP_LEN := 32.0
 const RAMP_LEN := 7.0
 const RAMP_H := 2.4
 const GRAV := 22.0
+const INK_RANGE := 70.0    # tinta hanya mengenai yang dekat (depan atau belakang)
+# empat ukuran tanjakan: rendah, sedang, tinggi, raksasa
+const RAMP_LENS := [7.0, 7.0, 10.0, 14.0]
+const RAMP_HS := [1.2, 2.4, 4.5, 7.5]
+const RAMP_UP := [6.0, 0.0, 23.0, 45.0]    # dorongan ke atas; 0 = menurut laju
+const RAMP_PATTERN := [1, 2, 0, 3, 1, 0, 2, 1, 3]
 const FLIP_TIME := 0.6
 const FALL_TIME := 2.6     # lama proses jatuh sebelum muncul di seberang
 const BOT_SPEED := [23.0, 26.0, 28.5]   # tingkat musuh: mudah, sedang, sulit
@@ -64,6 +70,7 @@ class Racer:
 	var bumps := 0         # berapa kali kena tabrak/kecebur (hanya catatan, tidak ada nyawa)
 	var drops := 0
 	var flips := 0
+	var high_jump := false    # loncatan tinggi: tidak bisa tercebur saat mendarat
 	var magnet := 0.0
 	var pull := 0.0
 	var ready := false
@@ -168,9 +175,10 @@ func _gap_ramp(mix: RandomNumberGenerator, g: float, lane: float) -> void:
 		holes.erase(lane)
 		var hole: float = holes[mix.randi_range(0, 1)]
 		spans = [[-edge, hole - 3.5], [hole + 3.5, edge]]
+	var size := 2 if GAPS.find(g) % 3 == 2 else 1
 	for s in spans:
 		if s[1] - s[0] >= 2.0:
-			ramps.append([g - RAMP_LEN, (s[0] + s[1]) * 0.5, (s[1] - s[0]) * 0.5])
+			ramps.append([g - RAMP_LENS[size], (s[0] + s[1]) * 0.5, (s[1] - s[0]) * 0.5, size])
 
 
 static func bend(d: float) -> float:
@@ -307,6 +315,7 @@ func _build() -> void:
 			drop_list.append([g + 4.0 + i * 5.0, lane, 3.6, false])
 	var d := 45.0
 	var n := 0
+	var jumps := trek    # urutan ukuran tanjakan
 	while d < LENGTH - 60.0:
 		var near := false
 		for g in GAPS:
@@ -329,9 +338,19 @@ func _build() -> void:
 			2:
 				boosts.append([d, x])
 			5:
-				ramps.append([d, x, 3.2])
-				for i in 3:
-					drop_list.append([d + RAMP_LEN + 5.0 + i * 5.0, x, 3.0, false])
+				var size: int = RAMP_PATTERN[jumps % RAMP_PATTERN.size()]
+				jumps += 1
+				if d > LENGTH - 300.0:    # dekat garis akhir: jangan sampai finis selagi melayang
+					size = mini(size, 1)
+				ramps.append([d, x, 3.2, size])
+				var lip: float = d + RAMP_LENS[size]
+				if size < 2:
+					for i in 3:
+						drop_list.append([lip + 5.0 + i * 5.0, x, 3.0 if size == 1 else 1.5, false])
+				else:    # tetesan mengikuti lengkung loncatan
+					for i in 5:
+						var at_t := 0.25 + i * 0.3 * (size - 1)
+						drop_list.append([lip + 38.0 * at_t, x, RAMP_HS[size] + RAMP_UP[size] * at_t - 0.5 * GRAV * at_t * at_t, false])
 		d += 26.0
 		n += 1
 	# barisan kotak misteri
@@ -371,8 +390,9 @@ static func in_gap(d: float) -> bool:
 ## Tinggi permukaan tanjakan di titik ini.
 func ramp_height(d: float, x: float) -> float:
 	for r in ramps:
-		if d >= r[0] and d < r[0] + RAMP_LEN and absf(x - r[1]) <= r[2]:
-			return RAMP_H * (d - r[0]) / RAMP_LEN
+		var length: float = RAMP_LENS[r[3]]
+		if d >= r[0] and d < r[0] + length and absf(x - r[1]) <= r[2]:
+			return RAMP_HS[r[3]] * (d - r[0]) / length
 	return 0.0
 
 
@@ -466,7 +486,7 @@ func use(i := -1) -> bool:
 			r.giant = 6.0
 		Item.TINTA:
 			for k in racers.size():
-				if k != who and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
+				if k != who and absf(racers[k].d - r.d) < INK_RANGE and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
 					events.append([who, "kena:%d:tinta" % k])
 					if racers[k].human:
 						racers[k].ink = 3.5
@@ -539,10 +559,7 @@ func weapon_block(who: int) -> String:
 					return ""
 			return "Belakang sepi"
 		Item.TINTA:
-			for i in racers.size():
-				if i != who and not racers[i].stopped() and racers[i].shield <= 0.0 and racers[i].ghost <= 0.0:
-					return ""
-			return "Tidak ada"
+			return _any_hit(who, -INK_RANGE, INK_RANGE, 99.0, "Kejauhan")
 	return ""
 
 
@@ -951,8 +968,14 @@ func _move(i: int, dt: float) -> void:
 			events.append([i, "flip"])
 
 	if r.air:
+		if not r.human:
+			_bot_flip(r, dt)
 		r.vy -= GRAV * dt
 		r.h += r.vy * dt
+		if r.high_jump and r.vy < 0.0 and r.h <= 0.6 and in_gap(r.d):
+			r.h = 0.6    # dari loncatan tinggi, memantul melewati jurang
+			r.vy = 10.0
+			return
 		if r.h <= 0.0:
 			if in_gap(r.d):
 				if r.h < -5.0:
@@ -965,13 +988,15 @@ func _move(i: int, dt: float) -> void:
 
 	# Di atas salju.
 	for ramp in ramps:
-		var lip: float = ramp[0] + RAMP_LEN
+		var size: int = ramp[3]
+		var lip: float = ramp[0] + RAMP_LENS[size]
 		if before < lip and r.d >= lip and absf(r.x - ramp[1]) <= ramp[2]:
 			r.air = true
-			r.h = RAMP_H
+			r.h = RAMP_HS[size]
+			r.high_jump = size >= 2
 			if not r.human and in_gap(lip + 1.0):
 				r.speed = maxf(r.speed, 40.0)
-			r.vy = r.speed * 0.35
+			r.vy = r.speed * 0.35 if RAMP_UP[size] == 0.0 else float(RAMP_UP[size])
 			events.append([i, "jump"])
 			return
 	r.h = ramp_height(r.d, r.x)
@@ -1000,6 +1025,17 @@ func _move(i: int, dt: float) -> void:
 					_lose(i, "hit")
 
 
+## Lawan komputer ikut salto kalau waktu melayangnya masih cukup untuk mendarat tegak.
+func _bot_flip(r: Racer, dt: float) -> void:
+	if r.flip >= 0.0 or r.falling > 0.0 or r.stopped() or r.frozen > 0.0:
+		return
+	var left := (r.vy + sqrt(maxf(0.0, r.vy * r.vy + 2.0 * GRAV * r.h))) / GRAV
+	var spare: float = [0.5, 0.25, 0.12][level]
+	var eager: float = [1.5, 4.0, 10.0][level]
+	if left > FLIP_TIME / r.flip_rate + spare and rng.randf() < eager * dt:
+		r.flip = 0.0
+
+
 static func _drift(r: Racer, before: float) -> void:
 	var shift := (bend(before) - bend(r.d)) * (1.0 - r.assist)
 	r.x = clampf(r.x + shift, -HALF, HALF)
@@ -1009,6 +1045,7 @@ static func _drift(r: Racer, before: float) -> void:
 func _land(i: int) -> void:
 	var r := racers[i]
 	r.air = false
+	r.high_jump = false
 	r.h = 0.0
 	r.vy = 0.0
 	if r.flip >= 0.0:
@@ -1027,6 +1064,7 @@ func _fall(i: int) -> void:
 			r.d = clampf(r.d, g + 3.0, g + GAP_LEN - 4.0)
 			break
 	r.falling = FALL_TIME
+	r.high_jump = false
 	r.air = true
 	r.vy = minf(r.vy, -3.0)
 	r.flip = -1.0

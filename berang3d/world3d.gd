@@ -247,29 +247,33 @@ static func boost_arrow(parent: Node3D, d: float, x: float) -> void:
 	_finish(parent, st)
 
 
-static func ramp(parent: Node3D, d: float, x: float, half: float) -> void:
+static func ramp(parent: Node3D, d: float, x: float, half: float, size := 1) -> void:
+	var length: float = Race.RAMP_LENS[size]
+	var high: float = Race.RAMP_HS[size]
+	# makin tinggi makin merah, raksasa ungu
+	var face: Color = [Color(1.0, 0.86, 0.25), Color(1.0, 0.72, 0.12), Color(1.0, 0.36, 0.18), Color(0.70, 0.30, 0.95)][size]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
-	var end: float = d + Race.RAMP_LEN
+	var end: float = d + length
 	var w := minf(half, 15.0)
 	var a := at(d, x - w, 0.05)
 	var b := at(d, x + w, 0.05)
-	var c := at(end, x + w, Race.RAMP_H)
-	var e := at(end, x - w, Race.RAMP_H)
-	_quad(st, a, b, c, e, Color(1.0, 0.72, 0.12))
-	_quad(st, e, c, at(end, x + w), at(end, x - w), Color(0.72, 0.42, 0.06))
-	_tri(st, a, e, at(end, x - w), Color(0.82, 0.50, 0.08))
-	_tri(st, b, at(end, x + w), c, Color(0.82, 0.50, 0.08))
-	for n in [0.3, 0.6]:
-		var z: float = d + Race.RAMP_LEN * n
-		var lift: float = Race.RAMP_H * n + 0.12
+	var c := at(end, x + w, high)
+	var e := at(end, x - w, high)
+	_quad(st, a, b, c, e, face)
+	_quad(st, e, c, at(end, x + w), at(end, x - w), face.darkened(0.35))
+	_tri(st, a, e, at(end, x - w), face.darkened(0.2))
+	_tri(st, b, at(end, x + w), c, face.darkened(0.2))
+	for n in ([0.3, 0.6] if size < 2 else [0.2, 0.4, 0.6, 0.8]):
+		var z: float = d + length * n
+		var lift: float = high * n + 0.12
 		var step := 1.4
-		var up: float = Race.RAMP_H * step / Race.RAMP_LEN
+		var up: float = high * step / length
 		for side in [-w * 0.6, w * 0.6]:
 			_quad(st, at(z, x + side, lift), at(z + step, x, lift + up),
 					at(z + step + 0.7, x, lift + up * 1.5), at(z + 0.7, x + side, lift + up * 0.5),
-					Color(0.55, 0.30, 0.02))
+					face.darkened(0.55))
 	_finish(parent, st)
 
 
