@@ -11,7 +11,7 @@ signal got_input(kind: String, value: float)
 
 const PORT := 47621
 const FIND_PORT := 47622
-const VERSION := 8
+const VERSION := 9
 
 var is_host := false
 var friend := 0             # nomor sambungan teman, 0 = belum ada

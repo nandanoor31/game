@@ -38,6 +38,9 @@ var layout := 1
 var map_id := 0             # peta yang dikirim tuan rumah (dipakai HP tamu)
 var track_id := 0           # jalur yang dikirim tuan rumah
 var double_coins := false   # pakai "Koin Dobel"
+const BOARDS := {"papan_semangka": Color(0.25, 0.80, 0.35), "papan_api": Color(1.0, 0.45, 0.10), "papan_awan": Color(0.96, 0.97, 1.0), "papan_emas": Color(1.0, 0.80, 0.15), "papan_pelangi": Color(1.0, 0.55, 0.80)}
+const TRAILS := {"jejak_hati": Color(1.0, 0.35, 0.60, 0.7), "jejak_api": Color(1.0, 0.50, 0.10, 0.7), "jejak_bintang": Color(1.0, 0.85, 0.20, 0.7), "jejak_neon": Color(0.30, 1.0, 0.45, 0.7)}
+const PITCHES := {"nada_ceria": 1.3, "nada_dalam": 0.75, "nada_kilat": 1.6}
 const PETUALANGAN := 4      # pilihan mode di menu; aturannya memakai mode balapan biasa
 var sky_ref: ProceduralSkyMaterial
 var env_ref: Environment
@@ -49,6 +52,7 @@ const SWAP_TIME := 0.9
 var swaps := {}              # nomor pembalap -> data animasi tukar tempat
 var shown_at := {}           # posisi yang terakhir digambar: (jarak, geser, tinggi)
 const TUMBLE_TIME := 1.2
+var dodging := {}            # nomor pembalap -> sisa waktu gerakan elak (berguling)
 var tumbling := {}           # nomor pembalap -> sisa waktu gerakan gagal salto
 var flip_angle := {}         # sudut badan terakhir saat salto (0 = tegak, positif = ke belakang)
 var tumble_from := {}        # sudut badan saat mendarat gagal
@@ -80,7 +84,7 @@ func _ready() -> void:
 	_environment()
 	data = Save.new()
 	data.load_file()
-	for n in ["drop", "pop", "hit", "boost", "jump", "land", "splash", "fall", "win", "music"]:
+	for n in ["drop", "pop", "hit", "boost", "jump", "land", "splash", "fall", "win", "kena", "music"]:
 		var p := AudioStreamPlayer.new()
 		var s: AudioStreamWAV = load("res://sfx/%s.wav" % n)
 		if n == "music":
@@ -150,7 +154,10 @@ func _buzz(ms: int) -> void:
 
 
 func _pick_map(step: int) -> void:
-	data.map = posmod(data.map + step, Maps.LIST.size())
+	for n in Maps.LIST.size():
+		data.map = posmod(data.map + step, Maps.LIST.size())
+		if step == 0 or data.map < 5 or data.owned.has("arena_%d" % data.map):
+			break
 	data.write_file()
 	ui.show_map()
 	if not playing:
@@ -179,6 +186,7 @@ func _start() -> void:
 	if mode == "":
 		layout = randi()
 	_new_race(false)
+	sounds["kena"].pitch_scale = PITCHES.get(str(data.look.get("nada", "")), 1.0)
 	double_coins = false
 	if mode == "":
 		if data.owned.has("salto_kilat"):
@@ -310,6 +318,8 @@ func _from_friend(kind: String, value: float) -> void:
 			race.flip(1)
 		"senjata":
 			race.use(1)
+		"elak":
+			race.dodge(1)
 
 
 func _from_host_state(state: Array) -> void:
@@ -355,6 +365,56 @@ func _finish() -> void:
 		if double_coins:
 			earned *= 2
 		data.flood_best = maxi(data.flood_best, meters)
+	var o_title := ""
+	var o_detail := ""
+	if mode == "":
+		match data.kind:
+			5:
+				var today := Time.get_date_string_from_system()
+				var good: bool = done and place <= 2
+				o_title = "Tantangan hari ini beres!" if good else "Tantangan hari ini belum lolos"
+				o_detail = "Urutan %d  |  %d tetesan" % [place, me.drops]
+				if good and data.daily != today:
+					data.daily = today
+					earned += 100
+					o_detail += "\nBonus harian +100 koin"
+				elif good:
+					o_detail += "\nBonus hari ini sudah diambil"
+				else:
+					o_detail += "\nMasuk 2 besar untuk bonus harian"
+			6:
+				var key := "%d_%d" % [data.map, data.track]
+				if done:
+					var old: float = float(data.times.get(key, 0.0))
+					if old <= 0.0 or me.finish < old:
+						data.times[key] = me.finish
+						earned += 30
+						o_title = "Rekor baru!"
+						o_detail = "%.1f detik" % me.finish
+						if old > 0.0:
+							o_detail += "  (lebih cepat %.1f detik)" % (old - me.finish)
+					else:
+						o_title = "Belum pecah rekor"
+						o_detail = "%.1f detik  |  rekor %.1f  |  telat %.1f" % [me.finish, old, me.finish - old]
+				else:
+					o_title = "Belum finis"
+					o_detail = "Selesaikan lintasan untuk mencatat waktu"
+			7:
+				var rank := 1
+				for rc in race.racers:
+					if rc != me and rc.drops > me.drops:
+						rank += 1
+				place = rank
+				earned = me.drops * 3 + [60, 40, 25, 10, 10][clampi(rank - 1, 0, 4)]
+				o_title = ["Panen terbanyak!", "Panen kedua", "Panen ketiga", "Panen sedikit", "Panen sedikit"][clampi(rank - 1, 0, 4)]
+				o_detail = "%d tetesan  |  urutan %d dari %d" % [me.drops, rank, race.racers.size()]
+			8:
+				var win: bool = place == 1 and done
+				earned = me.drops + (200 if win and data.boss_wins == 0 else (100 if win else 20))
+				if win:
+					data.boss_wins += 1
+				o_title = "Raksasa terkalahkan!" if win else "Raksasanya terlalu kuat"
+				o_detail = "Finis lebih dulu dari raksasa" if win else "Finis di depan raksasa untuk menang"
 	var adventure: bool = mode == "" and data.kind == PETUALANGAN
 	var passed: bool = adventure and place <= 2 and (done or race.kind != Race.Mode.KLASIK)
 	var number: int = data.stage + 1
@@ -380,6 +440,9 @@ func _finish() -> void:
 		Race.Mode.OMBAK:
 			title = "Kesapu ombak!" if me.out else "Lolos dari ombak!"
 			detail = "Bertahan %d meter  |  rekor %d meter" % [meters, data.flood_best]
+	if o_title != "":
+		title = o_title
+		detail = o_detail
 	var again := "Gas lagi!"
 	if adventure:
 		title = "Babak %d tamat!" % number if passed else "Babak %d belum lolos" % number
@@ -496,6 +559,18 @@ func _new_race(preview := true) -> void:
 	var kind: int = kind_id if mode == "tamu" else _plain_kind()
 	var level: int = data.level
 	var wanted: int = data.bots
+	if mode == "" and map >= 5 and not data.owned.has("arena_%d" % map):    # arena terkunci
+		map = 0
+		data.map = 0
+	if mode == "" and data.kind == 5:    # tantangan harian
+		var dp := Save.daily_pick()
+		map = dp[0]
+		track = dp[1]
+		level = dp[2]
+		wanted = 3
+	elif mode == "" and data.kind in [6, 8]:    # sendirian / lawan boss
+		wanted = 0 if data.kind == 6 else 1
+		level = 2 if data.kind == 8 else level
 	if mode == "" and data.kind == PETUALANGAN:    # arena dan aturan ditentukan babaknya
 		var st := Maps.stage(data.stage)
 		map = st["map"]
@@ -513,6 +588,8 @@ func _new_race(preview := true) -> void:
 		race = Race.new(2, bots, 0 if mode == "tuan" else 1, map, kind, track)
 	_theme(map, track)
 	race.level = level
+	if mode == "" and data.kind == 8 and not preview:
+		race.boss = 1
 	if preview:    # layar menu: tidak perlu benda permainan sepanjang lintasan
 		for list in [race.drop_list, race.boxes, race.boosts, race.ramps, race.rocks]:
 			list.clear()
@@ -551,6 +628,8 @@ func _new_race(preview := true) -> void:
 	trail_points.clear()
 	var furs := [Color(0.62, 0.38, 0.20), Color(0.42, 0.47, 0.56), Color(0.90, 0.55, 0.18), Color(0.28, 0.26, 0.33), Color(0.70, 0.62, 0.55)]
 	var sleds := [Color(0.10, 0.62, 0.95), Color(0.93, 0.25, 0.30), Color(0.25, 0.75, 0.40), Color(0.62, 0.35, 0.85), Color(0.95, 0.45, 0.70)]
+	if mode == "":
+		sleds[0] = BOARDS.get(str(data.look.get("papan", "")), sleds[0])
 	for i in race.racers.size():
 		var mine: Array = ["", "", ""]
 		if mode == "" and i == 0:
@@ -603,7 +682,10 @@ func _new_race(preview := true) -> void:
 		flames.append(pair)
 		var trail := MeshInstance3D.new()
 		trail.mesh = ImmediateMesh.new()
-		trail.material_override = W.mat(Maps.LIST[map]["trail"], true)
+		var trail_color: Color = Maps.LIST[map]["trail"]
+		if mode == "" and i == 0:
+			trail_color = TRAILS.get(str(data.look.get("jejak", "")), trail_color)
+		trail.material_override = W.mat(trail_color, true)
 		trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(trail)
 		trails.append(trail)
@@ -613,6 +695,7 @@ func _new_race(preview := true) -> void:
 	tumbling.clear()
 	flip_angle.clear()
 	swaps.clear()
+	dodging.clear()
 	shown_at.clear()
 	_peek_stop()
 	stick_finger = -1
@@ -632,7 +715,7 @@ func _new_race(preview := true) -> void:
 
 
 func _plain_kind() -> int:
-	return Race.Mode.KLASIK if data.kind == PETUALANGAN else data.kind
+	return Race.Mode.KLASIK if data.kind >= PETUALANGAN else data.kind
 
 
 func _theme(map: int, track: int) -> void:
@@ -711,6 +794,14 @@ func _steer_update(dt: float) -> void:
 		net.send_input("tombol", push)
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch and e.pressed and playing and not paused and ui.current == "hud" and ui.dodge_hit(e.position):
+		if mode == "tamu":
+			net.send_input("elak", 0.0)
+			_sfx("pop")
+		else:
+			race.dodge()
+		get_viewport().set_input_as_handled()
+		return
 	# salto hanya lewat tombolnya, supaya tidak terpencet saat menyetir
 	if e is InputEventScreenTouch and e.pressed and playing and not paused and ui.current == "hud" and ui.flip_hit(e.position):
 		if race.flip():
@@ -808,6 +899,7 @@ func _peek_start(victim: int, why: String) -> void:
 	if peek_left > PEEK_TIME - 0.1 and absf(race.racers[peek_who].d - me) <= absf(race.racers[victim].d - me):
 		return
 	peek_who = victim
+	_sfx("kena")    # nada riang: jebakanmu kena
 	peek_left = PEEK_TIME
 	ui.show_peek(true, "%s kena!" % PEEK_NAMES.get(why, "Jebakan"))
 	_peek_move()
@@ -841,6 +933,11 @@ func _react_one(who: int, e: String) -> void:
 		# yang memakai melompat lebih tinggi supaya keduanya tidak bertabrakan di udara
 		gear._puff(otters[who]["root"].position + Vector3(0, 1, 0), 1.3)
 		swaps[who] = {"t": 0.0, "from": shown_at[who], "up": 6.0 if e == "tukar_pakai" else 3.5}
+	if e == "elak":
+		dodging[who] = 0.6
+		gear._puff(otters[who]["root"].position + Vector3(0, 0.8, 0), 0.9)
+		if who == race.local:
+			_sfx("pop")
 	if e == "tumble":
 		tumbling[who] = TUMBLE_TIME
 		tumble_from[who] = flip_angle.get(who, PI)
@@ -899,6 +996,8 @@ func _react_one(who: int, e: String) -> void:
 					"petir": "Kesamber petir!", "beku": "Kamu dibekukan!", "tukar": "Posisimu ditukar!", "pisang": "Kepeleset!", "lumpur": "Nyangkut lumpur!"}[e])
 		"tinta":
 			ui.say("Layarmu kena tinta!")
+		"selamat":
+			ui.say("Berhasil menghindar!")
 		"tahan":
 			ui.say("Perisai nahan!")
 		"keluar":
@@ -951,6 +1050,7 @@ func _texts() -> void:
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
 	ui.set_blocked(race.weapon_block(race.local))
+	ui.set_dodge(playing and race.phase == Race.Phase.RIDE and me.alert > 0.0 and (mode == "tamu" or me.dodge_cd <= 0.0))
 	var rank := ""
 	var status := ""
 	var near := 0.0          # seberapa dekat ombak, 0..1
@@ -1054,6 +1154,12 @@ func _sync(dt: float) -> void:
 		var follow: float = 1.0 if not r.human else r.assist
 		root.rotation.y -= atan((Race.bend(r.d + 3.0) - Race.bend(r.d - 3.0)) / 6.0) * follow
 		root.rotation.y += swap_turn
+		if dodging.has(i):    # guling ke samping
+			dodging[i] -= dt
+			var roll: float = 1.0 - dodging[i] / 0.6
+			root.rotation.z += smoothstep(0.0, 1.0, clampf(roll, 0.0, 1.0)) * TAU * (1.0 if r.x < 0.0 else -1.0)
+			if dodging[i] <= 0.0:
+				dodging.erase(i)
 		var wobble: float = clampf(absf(r.knock) / 9.0, 0.0, 1.0) * sin(t * 24.0) * 0.16
 		root.rotation.z += clampf(-r.knock * 0.03, -0.3, 0.3)
 		o["spin"].scale = Vector3(1.0 - wobble, 1.0 + wobble, 1.0 - wobble)

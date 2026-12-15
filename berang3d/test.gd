@@ -321,6 +321,8 @@ func _init() -> void:
 	two.phase = Race.Phase.RIDE
 	two.racers[0].item = Race.Item.TINTA
 	two.use(0)
+	for n in 50:
+		two.step(1.0 / 60.0)
 	var copy := Race.new(2, 1, 1)
 	copy.unpack(two.pack())
 	check(copy.racers[1].ink > 0.0, "tinta dan keadaan lain sampai ke HP tamu")
@@ -358,6 +360,31 @@ func _init() -> void:
 	check(not besar.is_empty() and besar.min() >= 5 and besar.max() <= 7, "tanjakan raksasa cukup untuk 5-7 salto (%d sampai %d)" % [besar.min(), besar.max()])
 	check(gagal_jurang == 0, "loncatan tinggi tidak pernah tercebur (%d)" % gagal_jurang)
 
+	var lemot := 0
+	var dicoba := 0
+	for step_dt in [1.0 / 30.0, 0.05]:
+		for map in [0, 1, 3, 5, 8]:
+			var base2 := Race.new(1, 0, 0, map, 0, 0)
+			for rp in base2.ramps:
+				if rp[3] < 2:
+					continue
+				var h2 := Race.new(1, 0, 0, map, 0, 0)
+				h2.go()
+				var p2 := h2.player
+				p2.d = rp[0] + Race.RAMP_LENS[rp[3]] - 0.2
+				p2.x = rp[1]
+				p2.target = rp[1]
+				p2.speed = 40.0
+				dicoba += 1
+				for n in 400:
+					h2.step(step_dt)
+					p2.target = rp[1]
+					if p2.falling > 0.0:
+						lemot += 1
+						break
+					if not p2.air:
+						break
+	check(dicoba > 0 and lemot == 0, "mendarat dari loncatan tinggi aman walau HP lemot (%d dari %d tercebur)" % [lemot, dicoba])
 	for lv in 3:
 		var bt := Race.new(1, 3, 0, 1)
 		bt.level = lv
@@ -374,4 +401,67 @@ func _init() -> void:
 		for b in bt.racers.slice(1):
 			salto += b.flips
 		check(salto > 0, "lawan tingkat %d bisa salto (%d kali, gedubrak %d)" % [lv, salto, jatuh])
+	# --- tombol elak
+	for jenis in [Race.Item.PETIR, Race.Item.BOM, Race.Item.BEKU, Race.Item.TINTA, Race.Item.TUKAR]:
+		for pakai_elak in [false, true]:
+			var dd := Race.new(2, 0, 0, 1)
+			dd.go()
+			dd.racers[0].d = 100.0
+			dd.racers[1].d = 112.0
+			dd.racers[0].x = 0.0
+			dd.racers[1].x = 0.0
+			dd.racers[0].item = jenis
+			dd.use(0)
+			var dari := dd.racers[1].d
+			var peringatan: bool = dd.racers[1].alert > 0.0
+			var kena := false
+			var selamat := false
+			for n in 80:
+				if n == 15 and pakai_elak:
+					dd.dodge(1)
+				dd.step(1.0 / 60.0)
+				for e in dd.events:
+					if e[0] == 1 and e[1] == "selamat":
+						selamat = true
+				dd.events.clear()
+			var r1 = dd.racers[1]
+			kena = r1.stun > 0.0 or r1.frozen > 0.0 or r1.ink > 0.0 or absf(dd.racers[0].d - 112.0) > 20.0 and jenis == Race.Item.TUKAR
+			if jenis == Race.Item.TUKAR:
+				kena = dd.racers[0].d > dd.racers[1].d - 4.0 and dd.racers[0].d > 105.0 + 0.0 and dd.racers[1].d < 140.0 and dd.racers[0].d >= dari - 3.0
+			check(peringatan, "%s: korban manusia diberi peringatan dulu (%s)" % [Race.NAMES[jenis], "elak" if pakai_elak else "diam"])
+			if pakai_elak:
+				check(selamat and not (jenis != Race.Item.TUKAR and kena), "%s: berhasil dihindari" % Race.NAMES[jenis])
+			else:
+				check(not selamat, "%s: tanpa elak tetap kena" % Race.NAMES[jenis])
+	var ela := Race.new(2, 0, 0, 1)
+	ela.go()
+	check(not ela.dodge(1), "elak tidak jalan kalau tidak ada serangan")
+	var tem := Race.new(2, 0, 0, 1)
+	tem.go()
+	tem.racers[0].d = 100.0
+	tem.racers[1].d = 120.0
+	tem.racers[1].x = 0.0
+	tem.racers[0].x = 0.0
+	tem._shot(Race.Item.RUDAL, 106.0, 0.0, 0, 1, 5.0)
+	tem.step(1.0 / 60.0)
+	check(tem.racers[1].alert > 0.0, "tembakan yang mendekat menyalakan tombol elak")
+	var ok_elak := tem.dodge(1)
+	for n in 60:
+		tem.step(1.0 / 60.0)
+	check(ok_elak and tem.racers[1].stun == 0.0 and tem.shots.is_empty(), "rudal luput kalau sempat elak")
+	# --- toko dan mode baru
+	var sv = load("res://save.gd").new()
+	for id in ["papan_emas", "jejak_api", "nada_ceria", "arena_5", "arena_9"]:
+		check(not sv.item(id).is_empty(), "barang toko ada: " + id)
+	var dp: Array = load("res://save.gd").daily_pick()
+	check(dp[0] >= 0 and dp[0] < 10 and dp[1] >= 0 and dp[1] < 3, "tantangan harian memilih arena dan jalur sah")
+	var bs := Race.new(1, 1, 0, 0, 0, 0)
+	bs.boss = 1
+	bs.go()
+	bs.racers[0].d = 80.0
+	for n in 400:
+		bs.step(1.0 / 60.0)
+	check(bs.racers[1].giant > 0.0, "boss selalu raksasa")
+	var boss_act := bs.traps.size() > 0 or bs.shots.size() > 0
+	check(boss_act or bs.racers[1].d > bs.racers[0].d, "boss menaruh jebakan atau menembak")
 	quit(1 if fails > 0 else 0)

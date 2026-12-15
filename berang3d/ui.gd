@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 10
+const BUILD := 11
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -38,7 +38,7 @@ var menu_coins: Label
 var menu_best: Label
 var menu_rows: Array = []   # pilihan yang disembunyikan saat petualangan
 var shop_coins: Label
-var shop_list: GridContainer
+var shop_list: VBoxContainer
 var shop_tab := 0
 var shop_page := 0
 var shop_pager: HBoxContainer
@@ -75,6 +75,7 @@ var arrows: Array = []       # [kiri, kanan]
 var arrow_gap: Control
 var stick_ring: Panel
 var btn_flip: Button
+var btn_dodge: Button
 var stick_knob: Panel
 var settings_from := "menu"
 var steppers: Array = []
@@ -116,15 +117,19 @@ func setup(data: RefCounted) -> void:
 ## Keterangan singkat mode yang dipilih.
 func _show_best() -> void:
 	var adventure: bool = save.kind == 4
-	for row in menu_rows:
-		row.visible = not adventure
+	for i in menu_rows.size():
+		menu_rows[i].visible = not (adventure or save.kind == 5 or (i >= 2 and save.kind in [6, 8]))
+	if save.kind == 5:
+		var dp := Save.daily_pick()
+		menu_best.text = "Tantangan hari ini\n%s  -  %s\nMasuk 2 besar, bonus 100 koin" % [Maps.LIST[dp[0]]["name"], Maps.TRACKS[dp[0]][dp[1]]]
+		return
 	if adventure:
 		var st := Maps.stage(save.stage)
 		menu_best.text = "Babak %d\n%s  -  %s\nMasuk 2 besar untuk lanjut" % [save.stage + 1,
 				Maps.LIST[st["map"]]["name"], Maps.TRACKS[st["map"]][st["track"]]]
 		return
 	menu_best.text = ["Rekor tetesan: %d" % save.best, "Pegang mahkota paling lama",
-			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best][save.kind]
+			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best, "", "", "Lawan sendirian: pecahkan rekor waktumu", "Kumpulkan tetesan sebanyak mungkin", "Kalahkan raksasa penjaga lintasan"][save.kind]
 
 
 func show_page(name: String) -> void:
@@ -373,7 +378,7 @@ func _menu() -> void:
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
 	btn_update.pressed.connect(_unduh_atau_pasang)
 	var picker := _map_picker(v, Color.WHITE, NAVY)
-	var rows := [_stepper(v, "kind", "Mode", 0, 4, Color(1.0, 0.89, 0.2), NAVY),
+	var rows := [_stepper(v, "kind", "Mode", 0, 8, Color(1.0, 0.89, 0.2), NAVY),
 			_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY),
 			_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)]
 	for row in rows:
@@ -437,21 +442,23 @@ func _shop() -> void:
 	_text(top, "Toko", 68, Color(1.0, 0.86, 0.2), NAVY, 700)
 	_space(top)
 	shop_coins = _chip(top, "coin", "0")
-	_space(v)
 	var tabs := _row(v, 10)
-	for n in 4:
-		var b := _button(tabs, ["Bantuan", "Warna", "Topi", "Gaya"][n], BLUE, 28, 84)
+	for n in 5:
+		var b := _button(tabs, ["Bantuan", "Warna", "Topi", "Gaya", "Papan"][n], BLUE, 22, 84)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
 			shop_tab = n
 			shop_page = 0
 			_fill_shop())
 		shop_tabs.append(b)
-	shop_list = GridContainer.new()
-	shop_list.columns = 2
-	shop_list.add_theme_constant_override("h_separation", 12)
-	shop_list.add_theme_constant_override("v_separation", 12)
-	v.add_child(shop_list)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	shop_list = VBoxContainer.new()
+	shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_list.add_theme_constant_override("separation", 8)
+	scroll.add_child(shop_list)
 	shop_pager = _row(v, 12)
 	var prev := _button(shop_pager, "<", BLUE, 40, 72)
 	prev.custom_minimum_size.x = 110
@@ -478,42 +485,44 @@ func _fill_shop() -> void:
 	for c in shop_list.get_children():
 		shop_list.remove_child(c)
 		c.queue_free()
-	var groups: Array = [["alat", "sekali"], ["warna"], ["topi"], ["muka"]][shop_tab]
+	var groups: Array = [["alat", "sekali", "arena"], ["warna"], ["topi"], ["muka"], ["papan", "jejak", "nada"]][shop_tab]
 	var list: Array = Save.ITEMS.filter(func(x): return x[1] in groups)
-	var pages_count := ceili(list.size() / 4.0)
-	shop_page = posmod(shop_page, pages_count)
-	shop_pager.visible = pages_count > 1
-	shop_page_label.text = "Halaman %d dari %d" % [shop_page + 1, pages_count]
-	for it in list.slice(shop_page * 4, shop_page * 4 + 4):
+	shop_pager.visible = false
+	for it in list:
 		var p := PanelContainer.new()
 		var skin := _box(Color(0.97, 0.99, 1.0, 0.94), 28)
-		skin.set_content_margin_all(12)
+		skin.set_content_margin_all(8)
 		p.add_theme_stylebox_override("panel", skin)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		shop_list.add_child(p)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		p.add_child(line)
 		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 6)
-		p.add_child(box)
-		_fit(_text(box, it[2], 27, NAVY, Color(0, 0, 0, 0), 700), 27)
+		box.add_theme_constant_override("separation", 0)
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(box)
+		_fit(_text(box, it[2], 24, NAVY, Color(0, 0, 0, 0), 700), 24)
 		var note: String = it[3]
 		if it[1] == "sekali":
 			note += " (punya %d)" % int(save.stock.get(it[0], 0))
-		var desc := _text(box, note, 19, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
+		var desc := _text(box, note, 17, NAVY.lightened(0.25), Color(0, 0, 0, 0), 500)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.custom_minimum_size = Vector2(10, 50)
+		desc.custom_minimum_size = Vector2(10, 0)
 		var id: String = it[0]
 		var have: bool = it[1] != "sekali" and save.owned.has(id)
 		var label := "%d koin" % it[4]
 		var color := ORANGE
-		if have and it[1] == "alat":
+		if have and it[1] in ["alat", "arena"]:
 			label = "Punya"
 			color = GREEN
 		elif have:
 			var on: bool = save.look[it[1]] == id
 			label = "Dipakai" if on else "Pakai"
 			color = GREEN if on else BLUE
-		var b := _button(box, label, color, 27, 66)
-		b.disabled = (have and it[1] == "alat") or (not have and save.coins < it[4])
+		var b := _button(line, label, color, 24, 60)
+		b.custom_minimum_size.x = 190
+		b.disabled = (have and it[1] in ["alat", "arena"]) or (not have and save.coins < it[4])
 		b.pressed.connect(func():
 			if save.owned.has(id) and save.item(id)[1] != "sekali":
 				save.equip(id)
@@ -566,7 +575,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.10.0", 24)
+	_text(v, "Versi 0.11.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -592,7 +601,7 @@ func _stepper(parent: Node, key: String, label: String, low: int, high: int, col
 		elif key == "level":
 			word = ["Mudah", "Sedang", "Sulit"][v]
 		elif key == "kind":
-			word = ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan"][v]
+			word = ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan", "Harian", "Lomba Waktu", "Panen", "Boss"][v]
 		elif key == "track":
 			word = Maps.TRACKS[save.map][v]
 		elif key == "assist":
@@ -666,6 +675,14 @@ func _hud() -> void:
 	btn_flip.offset_bottom = -290
 	btn_flip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn_flip.visible = false
+	btn_dodge = _button(page, "ELAK!", Color(0.12, 0.72, 0.60), 40, 180)
+	btn_dodge.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	btn_dodge.offset_left = -220
+	btn_dodge.offset_right = -40
+	btn_dodge.offset_top = -690
+	btn_dodge.offset_bottom = -510
+	btn_dodge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn_dodge.visible = false
 	arrow_gap = Control.new()
 	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arrow_gap.custom_minimum_size.y = 210
@@ -881,6 +898,18 @@ func _draw_flip(c: Control) -> void:
 func set_flip(shown: bool, safe: bool) -> void:
 	btn_flip.visible = shown
 	btn_flip.modulate = Color.WHITE if safe else Color(0.55, 0.55, 0.6, 0.8)
+
+
+func set_dodge(shown: bool) -> void:
+	if shown and not btn_dodge.visible:    # muncul membesar supaya kelihatan
+		btn_dodge.pivot_offset = Vector2(90, 90)
+		btn_dodge.scale = Vector2(0.6, 0.6)
+		create_tween().tween_property(btn_dodge, "scale", Vector2.ONE, 0.12)
+	btn_dodge.visible = shown
+
+
+func dodge_hit(pos: Vector2) -> bool:
+	return btn_dodge.visible and btn_dodge.get_global_rect().grow(30).has_point(pos)
 
 
 func flip_hit(pos: Vector2) -> bool:

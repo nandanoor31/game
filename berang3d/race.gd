@@ -30,6 +30,11 @@ const GAP_LEN := 32.0
 const RAMP_LEN := 7.0
 const RAMP_H := 2.4
 const GRAV := 22.0
+const DODGE_WARN := 0.7      # jeda sejak serangan "diumumkan" sampai kena; di sinilah tombol elak muncul
+const DODGE_EVADE := 0.8     # lama gerakan elak melindungi
+const DODGE_COOLDOWN := 2.5
+const BOT_DODGE := [0.10, 0.30, 0.50]   # peluang lawan komputer berhasil menghindar
+const MAX_SPEED := 70.0    # batas laju turbo; turbo beruntun menumpuk laju dan lama api
 const INK_RANGE := 70.0    # tinta hanya mengenai yang dekat (depan atau belakang)
 # empat ukuran tanjakan: rendah, sedang, tinggi, raksasa
 const RAMP_LENS := [7.0, 7.0, 10.0, 14.0]
@@ -70,6 +75,9 @@ class Racer:
 	var bumps := 0         # berapa kali kena tabrak/kecebur (hanya catatan, tidak ada nyawa)
 	var drops := 0
 	var flips := 0
+	var alert := 0.0       # ada serangan yang akan kena: tombol elak menyala
+	var evade := 0.0       # sedang menghindar: serangan berikutnya tidak kena
+	var dodge_cd := 0.0
 	var high_jump := false    # loncatan tinggi: tidak bisa tercebur saat mendarat
 	var magnet := 0.0
 	var pull := 0.0
@@ -112,6 +120,9 @@ var rocks: Array = []       # [d, x, jari-jari]
 var boosts: Array = []      # [d, x]
 var ramps: Array = []       # [d awal, x tengah, setengah lebar]
 var boxes: Array = []       # [d, x, waktu muncul lagi]
+var incoming: Array = []    # serangan langsung yang tertunda: [korban, jenis, pemilik, sisa waktu]
+var boss := -1                 # nomor pembalap raksasa penjaga (mode Boss), -1 = tidak ada
+var boss_clock := 3.0
 var shots: Array = []       # [nomor, jenis, d, x, pemilik, sasaran, sisa umur]
 var traps: Array = []       # [nomor, jenis, d, x, pemilik]
 var events: Array = []      # [nomor pembalap, kejadian]
@@ -466,20 +477,20 @@ func use(i := -1) -> bool:
 			for k in racers.size():
 				var gap := racers[k].d - r.d
 				if k != who and gap > -6.0 and gap < 40.0:
-					_hit(k, "bom", who)
+					_incoming(k, "bom", who)
 		Item.PETIR:
 			for k in racers.size():
 				if k != who and racers[k].d > r.d:
-					_hit(k, "petir", who)
+					_incoming(k, "petir", who)
 		Item.PERISAI:
 			r.shield = 7.0
 		Item.TURBO:
-			r.speed = minf(52.0, r.speed + 18.0)
-			r.boost = 2.2
+			r.speed = minf(MAX_SPEED, r.speed + 18.0)
+			r.boost = minf(r.boost + 2.2, 5.0)
 		Item.BEKU:
 			var ahead := _ahead_of(who)
 			if ahead >= 0:
-				_hit(ahead, "beku", who)
+				_incoming(ahead, "beku", who)
 		Item.TUKAR:
 			_swap(who)
 		Item.RAKSASA:
@@ -487,12 +498,7 @@ func use(i := -1) -> bool:
 		Item.TINTA:
 			for k in racers.size():
 				if k != who and absf(racers[k].d - r.d) < INK_RANGE and not racers[k].stopped() and racers[k].shield <= 0.0 and racers[k].ghost <= 0.0:
-					events.append([who, "kena:%d:tinta" % k])
-					if racers[k].human:
-						racers[k].ink = 3.5
-						events.append([k, "tinta"])
-					else:
-						racers[k].slip = 1.2
+					_incoming(k, "tinta", who)
 	events.append([who, "pakai"])
 	return true
 
@@ -502,12 +508,21 @@ func _swap(who: int) -> void:
 	var me := racers[who]
 	var k := _ahead_of(who)
 	if k < 0 or racers[k].falling > 0.0:
-		me.speed = minf(52.0, me.speed + 18.0)
-		me.boost = 2.2
+		me.speed = minf(MAX_SPEED, me.speed + 18.0)
+		me.boost = minf(me.boost + 2.2, 5.0)
 		return
 	var other := racers[k]
 	if other.shield > 0.0 or other.giant > 0.0:
 		events.append([k, "tahan"])
+		return
+	_incoming(k, "tukar", who)
+
+
+## Tukar tempat benar-benar terjadi (setelah jeda untuk menghindar).
+func _swap_do(who: int, k: int) -> void:
+	var me := racers[who]
+	var other := racers[k]
+	if other.stopped() or other.falling > 0.0 or me.stopped():
 		return
 	var d := me.d
 	var x := me.x
@@ -601,6 +616,68 @@ func _ahead_of(who: int) -> int:
 	return best
 
 
+## Serangan langsung ke pemain manusia diumumkan dulu; komputer langsung kena (kadang menghindar).
+func _incoming(k: int, why: String, by: int) -> void:
+	if racers[k].human:
+		incoming.append([k, why, by, DODGE_WARN])
+		racers[k].alert = maxf(racers[k].alert, DODGE_WARN)
+	else:
+		_strike(k, why, by)
+
+
+## Serangan mendarat: bisa luput kalau korban sedang menghindar.
+func _strike(k: int, why: String, by: int) -> void:
+	var r := racers[k]
+	if r.stopped() or r.ghost > 0.0:
+		return
+	if why == "tukar":
+		if _dodged(k, by):
+			return
+		_swap_do(by, k)
+	elif why == "tinta":
+		if r.shield > 0.0 or r.giant > 0.0 or _dodged(k, by):
+			return
+		events.append([by, "kena:%d:tinta" % k])
+		if r.human:
+			r.ink = 3.5
+			events.append([k, "tinta"])
+		else:
+			r.slip = 1.2
+	elif not _dodged(k, by):
+		_hit(k, why, by)
+
+
+## True kalau korban berhasil menghindar (pemain: lagi dalam gerakan elak; komputer: acak).
+func _dodged(k: int, by: int) -> bool:
+	var r := racers[k]
+	if r.evade > 0.0:
+		r.evade = 0.0
+		events.append([k, "selamat"])
+		events.append([by, "luput"])
+		return true
+	if not r.human and r.stun <= 0.0 and rng.randf() < BOT_DODGE[level]:
+		events.append([k, "elak"])
+		events.append([k, "selamat"])
+		events.append([by, "luput"])
+		r.knock += 6.0 if r.x < 0.0 else -6.0
+		return true
+	return false
+
+
+## Tombol elak: hanya jalan kalau ada serangan yang akan kena.
+func dodge(i := -1) -> bool:
+	var who := local if i < 0 else i
+	var r := racers[who]
+	if phase != Phase.RIDE or r.alert <= 0.0 or r.dodge_cd > 0.0 or r.stopped() or r.falling > 0.0:
+		return false
+	r.evade = DODGE_EVADE
+	r.dodge_cd = DODGE_COOLDOWN
+	r.alert = 0.0
+	r.knock += 7.0 if r.x < 0.0 else -7.0
+	events.append([who, "elak"])
+	return true
+
+
 func _shot(what: int, d: float, x: float, who: int, target: int, life: float) -> void:
 	shots.append([next_id, what, d, x, who, target, life])
 	next_id += 1
@@ -636,6 +713,22 @@ func _hit(k: int, why: String, by := -1) -> void:
 
 
 func _weapons(dt: float) -> void:
+	for inc in incoming.duplicate():
+		inc[3] -= dt
+		var victim: Racer = racers[inc[0]]
+		victim.alert = maxf(victim.alert, maxf(inc[3], 0.0))
+		if inc[3] <= 0.0:
+			incoming.erase(inc)
+			_strike(inc[0], inc[1], inc[2])
+	for s in shots:
+		for k in racers.size():
+			var rv := racers[k]
+			if not rv.human:
+				continue
+			var gap: float = rv.d - s[2]
+			var closing: float = (75.0 if s[1] == Item.RUDAL else 62.0) - rv.speed
+			if k != s[4] and gap > 0.0 and closing > 1.0 and gap / closing < 0.9 and absf(rv.x - s[3]) < 4.0 and not rv.stopped():
+				rv.alert = maxf(rv.alert, 0.15)
 	for b in boxes:
 		b[2] = maxf(0.0, b[2] - dt)
 		if b[2] > 0.0:
@@ -668,6 +761,9 @@ func _weapons(dt: float) -> void:
 			if k == s[4] or r.stopped() or r.ghost > 0.0:
 				continue
 			if absf(r.d - s[2]) < 2.2 and absf(r.x - s[3]) < 1.9:
+				if _dodged(k, s[4]):
+					gone = true
+					break
 				_hit(k, "rudal" if s[1] == Item.RUDAL else "batu", s[4])
 				r.knock += 7.0 if r.x >= s[3] else -7.0
 				gone = true
@@ -706,6 +802,7 @@ func step(dt: float) -> void:
 				go()
 		return
 	time += dt
+	_boss_think(dt)
 	for i in racers.size():
 		var r := racers[i]
 		if r.stopped():
@@ -720,6 +817,24 @@ func step(dt: float) -> void:
 	_collect()
 	_weapons(dt)
 	_check_end(dt)
+
+
+## Raksasa penjaga: selalu kebal; menaruh jebakan kalau pemain di depannya, menembak kalau di belakangnya.
+func _boss_think(dt: float) -> void:
+	if boss < 0 or boss >= racers.size():
+		return
+	var b := racers[boss]
+	b.giant = maxf(b.giant, 2.0)
+	boss_clock -= dt
+	if boss_clock > 0.0 or b.stopped():
+		return
+	boss_clock = 3.5
+	var p := racers[local]
+	if p.d > b.d + 6.0:
+		traps.append([next_id, Item.PISANG if rng.randf() < 0.5 else Item.LUMPUR, b.d - 3.0, b.x, boss])
+		next_id += 1
+	elif b.d > p.d + 6.0 and not p.stopped():
+		_shot(Item.RUDAL, b.d, b.x, boss, local, 4.0)
 
 
 ## Mahkota direbut oleh pembalap k.
@@ -927,6 +1042,9 @@ func _move(i: int, dt: float) -> void:
 	r.ink = maxf(0.0, r.ink - dt)
 	r.frozen = maxf(0.0, r.frozen - dt)
 	r.giant = maxf(0.0, r.giant - dt)
+	r.alert = maxf(0.0, r.alert - dt)
+	r.evade = maxf(0.0, r.evade - dt)
+	r.dodge_cd = maxf(0.0, r.dodge_cd - dt)
 	if r.falling > 0.0:
 		_sink(i, dt)
 		return
@@ -963,13 +1081,14 @@ func _move(i: int, dt: float) -> void:
 		if r.flip >= FLIP_TIME:
 			r.flip = -1.0
 			r.flips += 1
-			r.speed = minf(52.0, maxf(r.speed + 12.0, 40.0))   # hadiah salto: turbo
-			r.boost = 1.6
+			r.speed = minf(MAX_SPEED, maxf(r.speed + 12.0, 40.0))   # hadiah salto: turbo
+			r.boost = minf(r.boost + 1.6, 4.0)
 			events.append([i, "flip"])
 
 	if r.air:
 		if not r.human:
 			_bot_flip(r, dt)
+		var h_before := r.h
 		r.vy -= GRAV * dt
 		r.h += r.vy * dt
 		if r.high_jump and r.vy < 0.0 and r.h <= 0.6 and in_gap(r.d):
@@ -980,7 +1099,7 @@ func _move(i: int, dt: float) -> void:
 			if in_gap(r.d):
 				if r.h < -5.0:
 					_fall(i)
-			elif r.h < -1.0:    # menabrak dinding seberang
+			elif r.h < -1.0 and h_before <= 0.0:    # menabrak dinding seberang
 				_fall(i)
 			else:
 				_land(i)
@@ -1006,8 +1125,8 @@ func _move(i: int, dt: float) -> void:
 		return
 	for b in boosts:
 		if before < b[0] and r.d >= b[0] and absf(r.x - b[1]) < 3.0:
-			r.speed = minf(52.0, maxf(r.speed + 14.0, 40.0))
-			r.boost = 1.6
+			r.speed = minf(MAX_SPEED, maxf(r.speed + 14.0, 40.0))
+			r.boost = minf(r.boost + 1.6, 4.0)
 			events.append([i, "boost"])
 	if r.safe > 0.0 or r.shield > 0.0 or r.giant > 0.0:
 		return
@@ -1187,7 +1306,7 @@ func pack() -> Array:
 	for r in racers:
 		out.append([r.d, r.x, r.h, r.vy, r.vx, r.speed, r.bubble, r.air, r.boost, r.flip,
 				0, r.drops, r.flips, r.finish, r.ready, r.knock, r.target,
-				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist, r.out, r.out_time, r.held, r.frozen, r.giant])
+				r.item, r.stun, r.slip, r.shield, r.ink, r.ghost, r.falling, r.assist, r.out, r.out_time, r.held, r.frozen, r.giant, r.alert])
 	var waits := PackedFloat32Array()
 	for b in boxes:
 		waits.append(b[2])
@@ -1235,6 +1354,7 @@ func unpack(data: Array) -> void:
 		r.held = v[27]
 		r.frozen = v[28]
 		r.giant = v[29]
+		r.alert = v[30]
 	for i in mini(data[3].size(), boxes.size()):
 		boxes[i][2] = data[3][i]
 	shots = data[4]

@@ -30,6 +30,23 @@ const ITEMS := [
 	["helm", "topi", "Helm", "Aman dari benjol", 300],
 	["topi_penyihir", "topi", "Topi Penyihir", "Sim salabim", 450],
 	["topi_bajak", "topi", "Topi Bajak Laut", "Penguasa sungai", 600],
+	["papan_semangka", "papan", "Papan Semangka", "Papan hijau segar", 200],
+	["papan_api", "papan", "Papan Api", "Papan oranye menyala", 350],
+	["papan_awan", "papan", "Papan Awan", "Papan putih empuk", 450],
+	["papan_emas", "papan", "Papan Sultan", "Papan emas berkilau", 900],
+	["papan_pelangi", "papan", "Papan Permen", "Papan merah muda manis", 600],
+	["jejak_hati", "jejak", "Jejak Hati", "Bekas luncuran merah muda", 150],
+	["jejak_api", "jejak", "Jejak Api", "Bekas luncuran oranye", 250],
+	["jejak_bintang", "jejak", "Jejak Bintang", "Bekas luncuran emas", 300],
+	["jejak_neon", "jejak", "Jejak Neon", "Bekas luncuran hijau neon", 400],
+	["nada_ceria", "nada", "Nada Ceria", "Nada jebakan kena jadi tinggi", 100],
+	["nada_dalam", "nada", "Nada Dalam", "Nada jebakan kena jadi berat", 100],
+	["nada_kilat", "nada", "Nada Kilat", "Nada jebakan kena super tinggi", 150],
+	["arena_5", "arena", "Buka Arena 6", "Arena nomor 6 bisa dipilih bebas", 300],
+	["arena_6", "arena", "Buka Arena 7", "Arena nomor 7 bisa dipilih bebas", 350],
+	["arena_7", "arena", "Buka Arena 8", "Arena nomor 8 bisa dipilih bebas", 400],
+	["arena_8", "arena", "Buka Arena 9", "Arena nomor 9 bisa dipilih bebas", 450],
+	["arena_9", "arena", "Buka Arena 10", "Arena nomor 10 bisa dipilih bebas", 500],
 	["kacamata", "muka", "Kacamata Hitam", "Sok keren", 150],
 	["pita", "muka", "Pita Merah", "Manis", 150],
 	["ransel", "muka", "Ransel", "Bekal di punggung", 250],
@@ -42,7 +59,7 @@ var best := 0
 var races := 0
 var owned := {}
 var stock := {}        # barang sekali pakai -> jumlah
-var look := {"warna": "", "topi": "", "muka": ""}
+var look := {"warna": "", "topi": "", "muka": "", "papan": "", "jejak": "", "nada": ""}
 var assist := 2        # bantuan belok: 0 mati, 1 sebagian, 2 penuh
 var sound := true
 var music := true
@@ -57,7 +74,10 @@ var cam_dist := 3      # 1..5
 var cam_follow := 3    # 1..5
 var level := 1         # tingkat musuh: 0 mudah, 1 sedang, 2 sulit
 var kind := 0          # mode balapan
-var flood_best := 0    # rekor meter di mode Dikejar Ombak
+var flood_best := 0
+var times := {}        # rekor waktu per arena (mode Lomba Waktu)
+var daily := ""        # tanggal bonus tantangan harian terakhir diambil
+var boss_wins := 0    # rekor meter di mode Dikejar Ombak
 var bots := 3          # lawan komputer saat main sendiri
 
 
@@ -95,7 +115,10 @@ func load_file() -> void:
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
 	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
-	kind = clampi(int(d.get("kind", 0)), 0, 4)
+	kind = clampi(int(d.get("kind", 0)), 0, 8)
+	times = d.get("times", {})
+	daily = str(d.get("daily", ""))
+	boss_wins = int(d.get("boss_wins", 0))
 	track = clampi(int(d.get("track", 0)), 0, 2)
 	flood_best = int(d.get("flood_best", 0))
 
@@ -106,7 +129,14 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best, "times": times, "daily": daily, "boss_wins": boss_wins}))
+
+
+## Tantangan harian: [arena, jalur, tingkat musuh], sama untuk semua pemain di hari yang sama.
+static func daily_pick() -> Array:
+	var d := Time.get_date_dict_from_system()
+	var n: int = d.year * 372 + d.month * 31 + d.day
+	return [n % 10, (n / 10) % 3, 1 + n % 2]
 
 
 func item(id: String) -> Array:
