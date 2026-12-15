@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 13
+const BUILD := 14
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -87,6 +87,24 @@ var weapon_now := 0
 var ink: Control
 var ink_left := 0.0
 
+# ---- tata letak tombol (bisa digeser, diperbesar, dipudarkan)
+const CTL_KEYS := ["senjata", "salto", "elak", "rem", "kiri", "kanan"]
+const CTL_BASE := {"senjata": Vector2(180, 180), "salto": Vector2(196, 180), "elak": Vector2(180, 180),
+		"rem": Vector2(196, 180), "kiri": Vector2(230, 190), "kanan": Vector2(230, 190)}
+const CTL_NAME := {"senjata": "Senjata", "salto": "Salto", "elak": "Elak", "rem": "Rem",
+		"kiri": "Panah kiri", "kanan": "Panah kanan"}
+var layout_mode := false
+var ctl_scale := {}
+var ctl_op := {}
+var lay_sel := ""
+var lay_touch := {}
+var lay_drag := false
+var lay_grab := Vector2.ZERO
+var lay_pinch := 0.0
+var lay_pinch_scale := 1.0
+var sel_frame: Panel
+var lay_info: Label
+
 
 func setup(data: RefCounted) -> void:
 	save = data
@@ -94,7 +112,7 @@ func setup(data: RefCounted) -> void:
 	var t := Theme.new()
 	t.default_font = font
 	t.default_font_size = 34
-	for page in ["splash", "menu", "shop", "settings", "hud", "pause", "result", "together", "host", "join"]:
+	for page in ["splash", "menu", "shop", "settings", "hud", "layout", "pause", "result", "together", "host", "join"]:
 		var root := Control.new()
 		root.set_anchors_preset(Control.PRESET_FULL_RECT)
 		root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -107,6 +125,7 @@ func setup(data: RefCounted) -> void:
 	_shop()
 	_settings()
 	_hud()
+	_layout()
 	_pause()
 	_result()
 	_together()
@@ -119,8 +138,7 @@ func setup(data: RefCounted) -> void:
 ## Keterangan singkat mode yang dipilih.
 func _show_best() -> void:
 	var adventure: bool = save.kind == 4
-	for i in menu_rows.size():
-		menu_rows[i].visible = not (adventure or save.kind == 5 or (i >= 2 and save.kind in [6, 8]))
+	_paint_options()
 	if save.kind == 5:
 		var dp := Save.daily_pick()
 		menu_best.text = "Tantangan hari ini\n%s  -  %s\nMasuk 2 besar, bonus 100 koin" % [Maps.LIST[dp[0]]["name"], Maps.TRACKS[dp[0]][dp[1]]]
@@ -140,14 +158,21 @@ func show_page(name: String) -> void:
 	current = name
 	for s in steppers:
 		s.call()
+	if layout_mode and name != "layout":
+		layout_mode = false
+		lay_touch.clear()
+	if name == "hud":
+		apply_layout()
 	for k in pages:
-		pages[k].visible = k == name or (k == "hud" and name in ["pause", "result"])
+		pages[k].visible = k == name or (k == "hud" and name in ["pause", "result", "layout"])
 	if name == "menu":
 		menu_coins.text = str(save.coins)
 		_show_best()
 		btn_update.visible = update_url != ""
 	elif name == "shop":
 		_fill_shop()
+	elif name == "layout":
+		_enter_layout()
 	var p: Control = pages[name]
 	p.modulate.a = 0.0
 	create_tween().tween_property(p, "modulate:a", 1.0, 0.25)
@@ -379,21 +404,9 @@ func _menu() -> void:
 	_space(v)
 	btn_update = _button(v, "Versi baru nih! Unduh", GREEN, 32, 90)
 	btn_update.pressed.connect(_unduh_atau_pasang)
-	var picker := _map_picker(v, Color.WHITE, NAVY)
-	var rows := [_stepper(v, "kind", "Mode", 0, 8, Color(1.0, 0.89, 0.2), NAVY),
-			_stepper(v, "bots", "Lawan", 0, 4, Color.WHITE, NAVY),
-			_stepper(v, "level", "Musuh", 0, 2, Color.WHITE, NAVY)]
-	for row in rows:
-		for c in row.get_children():
-			if c is Button:
-				c.custom_minimum_size.y = 62
-	menu_rows = [picker[0], picker[1], rows[1], rows[2]]
-	menu_best = _fit(_text(v, "", 28), 28)
-	for c in rows[0].get_children():
-		if c is Button:
-			c.pressed.connect(func():
-				_show_best()
-				map_step.emit(0))    # pemandangan ikut mode
+	_menu_options(v)
+	menu_best = _fit(_text(v, "", 24), 24)
+	menu_best.custom_minimum_size.y = 100
 	var go := _button(v, "GAS MAIN!", ORANGE, 62, 160)
 	go.pressed.connect(func(): play.emit())
 	go.resized.connect(func(): go.pivot_offset = go.size * 0.5)
@@ -407,6 +420,133 @@ func _menu() -> void:
 	var shop := _button(pair, "Toko", BLUE, 36, 108)
 	shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop.pressed.connect(func(): show_page("shop"))
+
+
+## Pilihan di menu utama: tiap jenis pilihan punya bentuknya sendiri, dan letaknya tidak pernah berpindah.
+const MODE_NAMES := ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan", "Harian", "Lomba Waktu", "Panen", "Boss"]
+var opt_mode: Array = []
+var opt_arena: Array = []
+var opt_track: Array = []
+var opt_bots: Array = []
+var opt_level: Array = []
+var opt_scroll: ScrollContainer
+var opt_rows := {}
+
+
+func _menu_options(v: VBoxContainer) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	v.add_child(box)
+	# mode: kotak-kotak 3 x 3
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 6)
+	box.add_child(grid)
+	for i in MODE_NAMES.size():
+		var b := _button(grid, MODE_NAMES[i], BLUE, 24, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_mode.append(b)
+		b.pressed.connect(func():
+			save.kind = i
+			save.write_file()
+			_show_best()
+			map_step.emit(0))    # pemandangan ikut mode
+	# arena: deretan kotak yang digeser ke samping
+	opt_scroll = ScrollContainer.new()
+	opt_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	opt_scroll.custom_minimum_size.y = 60
+	box.add_child(opt_scroll)
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 8)
+	opt_scroll.add_child(strip)
+	for i in Maps.LIST.size():
+		var b := _button(strip, Maps.LIST[i]["name"], BLUE, 24, 52)
+		b.custom_minimum_size.x = 210
+		opt_arena.append(b)
+		b.pressed.connect(func():
+			if not _arena_open(i):
+				say("Arena terkunci, buka di Toko")
+				return
+			save.map = i
+			save.write_file()
+			map_step.emit(0))
+	opt_rows["arena"] = opt_scroll
+	# jalur: tiga kotak
+	var lane := _row(box, 8)
+	for i in 3:
+		var b := _button(lane, "", BLUE, 22, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_track.append(b)
+		b.pressed.connect(func():
+			save.track = i
+			save.write_file()
+			map_step.emit(0))
+	opt_rows["jalur"] = lane
+	# lawan: angka 0 sampai 4
+	var foes := _row(box, 8)
+	var l1 := _text(foes, "Lawan", 26, Color.WHITE, NAVY, 700)
+	l1.custom_minimum_size.x = 120
+	for i in 5:
+		var b := _button(foes, str(i), BLUE, 26, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_bots.append(b)
+		b.pressed.connect(func():
+			save.bots = i
+			save.write_file()
+			_paint_options())
+	opt_rows["lawan"] = foes
+	# musuh: tiga tingkat
+	var skill := _row(box, 8)
+	var l2 := _text(skill, "Musuh", 26, Color.WHITE, NAVY, 700)
+	l2.custom_minimum_size.x = 120
+	for i in 3:
+		var b := _button(skill, ["Mudah", "Sedang", "Sulit"][i], BLUE, 24, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_level.append(b)
+		b.pressed.connect(func():
+			save.level = i
+			save.write_file()
+			_paint_options())
+	opt_rows["musuh"] = skill
+	_paint_options()
+
+
+func _arena_open(i: int) -> bool:
+	return i < 5 or save.owned.has("arena_%d" % i)
+
+
+func _paint_chips(list: Array, chosen: int, locked := -1) -> void:
+	for i in list.size():
+		var color := ORANGE if i == chosen else BLUE
+		if locked >= 0 and not _arena_open(i):
+			color = Color(0.55, 0.62, 0.70)
+		list[i].add_theme_stylebox_override("normal", _box(color, 36, 12))
+		list[i].add_theme_stylebox_override("hover", _box(color, 36, 12))
+
+
+## Pilihan yang diatur sendiri oleh mode (petualangan, harian, ...) dipudarkan dan tidak bisa ditekan, tapi tetap di tempatnya.
+func _paint_options() -> void:
+	if opt_mode.is_empty():
+		return
+	var k: int = save.kind
+	var fixed: bool = k in [4, 5]
+	var solo: bool = fixed or k in [6, 8]
+	_paint_chips(opt_mode, k)
+	_paint_chips(opt_arena, -1 if fixed else save.map, 0)
+	for i in opt_track.size():
+		opt_track[i].text = Maps.TRACKS[save.map][i]
+	_paint_chips(opt_track, -1 if fixed else save.track)
+	_paint_chips(opt_bots, -1 if solo else save.bots)
+	_paint_chips(opt_level, -1 if solo else save.level)
+	var off := {"arena": fixed, "jalur": fixed, "lawan": solo, "musuh": solo}
+	for name in opt_rows:
+		var row: Control = opt_rows[name]
+		row.modulate.a = 0.4 if off[name] else 1.0
+		var chips: Array = {"arena": opt_arena, "jalur": opt_track, "lawan": opt_bots, "musuh": opt_level}[name]
+		for b in chips:
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE if off[name] else Control.MOUSE_FILTER_STOP
+	opt_scroll.set_deferred("scroll_horizontal", maxi(0, save.map * 218 - 200))
 
 
 func _map_picker(parent: Node, color: Color, outline: Color) -> Array:
@@ -430,6 +570,7 @@ func _map_picker(parent: Node, color: Color, outline: Color) -> Array:
 
 
 func show_map() -> void:
+	_paint_options()
 	for l in map_labels:
 		l.text = Maps.LIST[save.map]["name"]
 	for s in steppers:    # nama jalur ikut tema
@@ -574,10 +715,12 @@ func _settings() -> void:
 	_stepper(card, "assist", "Bantuan belok", 0, 2, NAVY, Color(0, 0, 0, 0))
 	_stepper(card, "cam_dist", "Jarak kamera", 1, 5, NAVY, Color(0, 0, 0, 0))
 	_stepper(card, "cam_follow", "Kamera ikut", 1, 5, NAVY, Color(0, 0, 0, 0))
+	var lay := _button(card, "Atur tombol", ORANGE, 32, 88)
+	lay.pressed.connect(func(): show_page("layout"))
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.13.0", 24)
+	_text(v, "Versi 0.14.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -829,7 +972,7 @@ func show_peek(on: bool, text := "") -> void:
 		peek_label.text = text
 		peek_cam.current = true
 		peek.reset_size()
-		var wide := peek.get_viewport_rect().size.x    # tengah atas, di bawah nomor urutan
+		var wide := peek.get_viewport().get_visible_rect().size.x    # tengah atas, di bawah nomor urutan
 		peek.global_position = Vector2((wide - peek.get_combined_minimum_size().x) * 0.5, 134.0)
 
 
@@ -848,6 +991,8 @@ func set_blocked(why: String) -> void:
 	weapon_icon.material = use
 
 func set_weapon(item: int, ink_time: float) -> void:
+	if layout_mode:
+		return
 	if ink_time > ink_left + 0.5:    # baru kena: bentuk cipratan baru
 		ink.splash_seed = randi()
 		ink.queue_redraw()
@@ -860,9 +1005,248 @@ func set_weapon(item: int, ink_time: float) -> void:
 		weapon_icon.queue_redraw()
 		weapon_name.text = Race.NAMES[item]
 		weapon.pivot_offset = Vector2(90, 90)
-		weapon.scale = Vector2(0.4, 0.4)
-		create_tween().tween_property(weapon, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK)
+		weapon.scale = Vector2.ONE * 0.4 * _scale_of("senjata")
+		create_tween().tween_property(weapon, "scale", Vector2.ONE * _scale_of("senjata"), 0.3).set_trans(Tween.TRANS_BACK)
 	weapon_now = item
+
+
+# ---------- tata letak tombol ----------
+
+func _ctl(key: String) -> Control:
+	match key:
+		"senjata":
+			return weapon
+		"salto":
+			return btn_flip
+		"elak":
+			return btn_dodge
+		"rem":
+			return btn_brake
+		"kiri":
+			return arrows[0]
+	return arrows[1]
+
+
+func _vp() -> Vector2:
+	var s: Vector2 = pages["hud"].size
+	return s if s.x > 10.0 else get_viewport().get_visible_rect().size
+
+
+## Kotak tombol di layar, sudah memperhitungkan ukuran yang diubah.
+func _rect_of(c: Control) -> Rect2:
+	var t := c.get_global_transform()
+	return Rect2(t * Vector2.ZERO, Vector2.ZERO).expand(t * c.size)
+
+
+func _op(key: String) -> float:
+	return float(ctl_op.get(key, 1.0))
+
+
+func _scale_of(key: String) -> float:
+	return float(ctl_scale.get(key, 1.0))
+
+
+## Letak asli tombol (titik tengah) kalau belum pernah diatur.
+func _default_center(key: String) -> Vector2:
+	var vp := _vp()
+	match key:
+		"senjata":
+			return Vector2(vp.x - 130.0, vp.y - 380.0)
+		"salto":
+			return Vector2(138.0, vp.y - 380.0)
+		"elak":
+			return Vector2(vp.x - 130.0, vp.y - 600.0)
+		"rem":
+			return Vector2(138.0, vp.y - 600.0)
+		"kiri":
+			return Vector2(151.0, vp.y - 145.0)
+	return Vector2(vp.x - 151.0, vp.y - 145.0)
+
+
+func _entry(key: String) -> Array:
+	if save.layout.has(key):
+		return (save.layout[key] as Array).duplicate()
+	var c := _default_center(key)
+	var vp := _vp()
+	return [c.x / vp.x, c.y / vp.y, 1.0, 1.0]
+
+
+func _place(key: String, e: Array) -> void:
+	var c := _ctl(key)
+	var vp := _vp()
+	var base: Vector2 = CTL_BASE[key]
+	var s := float(e[2])
+	var a := float(e[3]) if e.size() > 3 else 1.0
+	var center := Vector2(float(e[0]) * vp.x, float(e[1]) * vp.y)
+	c.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	c.size = base
+	c.pivot_offset = base * 0.5
+	c.position = center - base * 0.5
+	c.scale = Vector2(s, s)
+	ctl_scale[key] = s
+	ctl_op[key] = a
+	if key in ["senjata", "elak"]:
+		c.modulate.a = a
+	if key == "rem":
+		brake_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		brake_bar.size = Vector2(base.x * s, 24.0)
+		brake_bar.position = Vector2(center.x - base.x * s * 0.5, center.y - base.y * s * 0.5 - 32.0)
+		brake_bar.modulate.a = a
+
+
+func apply_layout() -> void:
+	for k in CTL_KEYS:
+		if save.layout.has(k):
+			_place(k, save.layout[k])
+
+
+func _set_entry(key: String, e: Array) -> void:
+	e[0] = clampf(float(e[0]), 0.06, 0.94)
+	e[1] = clampf(float(e[1]), 0.08, 0.96)
+	e[2] = clampf(float(e[2]), 0.5, 2.0)
+	e[3] = clampf(float(e[3]), 0.2, 1.0)
+	save.layout[key] = e
+	_place(key, e)
+	_show_all()
+	_lay_refresh()
+
+
+func _layout() -> void:
+	var page: Control = pages["layout"]
+	_dim(page, 0.4)
+	var v := _column(page)
+	_text(v, "Atur Tombol", 52, Color.WHITE, NAVY, 700)
+	_text(v, "Geser tombol, cubit dua jari untuk ukuran", 24)
+	lay_info = _text(v, "", 30, Color(1.0, 0.89, 0.2), NAVY, 700)
+	var r1 := _row(v, 10)
+	var r2 := _row(v, 10)
+	var list := [["Kecil", 2, -0.1], ["Besar", 2, 0.1], ["Pudar", 3, -0.1], ["Jelas", 3, 0.1]]
+	for it in list:
+		var b := _button(r1, it[0], BLUE, 28, 72)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var idx: int = it[1]
+		var d: float = it[2]
+		b.pressed.connect(func(): _lay_adjust(idx, d))
+	var reset := _button(r2, "Atur ulang", ORANGE, 28, 72)
+	reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset.pressed.connect(_lay_reset)
+	var done := _button(r2, "Selesai", GREEN, 28, 72)
+	done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	done.pressed.connect(func():
+		save.write_file()
+		show_page("settings"))
+	sel_frame = Panel.new()
+	sel_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st := StyleBoxFlat.new()
+	st.draw_center = false
+	st.set_border_width_all(6)
+	st.border_color = Color(1.0, 0.89, 0.2)
+	st.set_corner_radius_all(28)
+	sel_frame.add_theme_stylebox_override("panel", st)
+	page.add_child(sel_frame)
+
+
+func _enter_layout() -> void:
+	layout_mode = false
+	weapon_now = 0
+	set_weapon(1, 0.0)
+	layout_mode = true
+	lay_touch.clear()
+	lay_drag = false
+	if lay_sel == "":
+		lay_sel = "senjata"
+	_show_all()
+	_lay_refresh()
+
+
+## Di layar pengaturan semua tombol ditampilkan penuh supaya bisa diatur.
+func _show_all() -> void:
+	for k in CTL_KEYS:
+		var c := _ctl(k)
+		c.visible = true
+		c.modulate = Color(1, 1, 1, _op(k))
+	brake_bar.visible = true
+	brake_bar.value = 1.0
+	brake_bar.modulate.a = _op("rem")
+
+
+func _lay_refresh() -> void:
+	if sel_frame == null or lay_sel == "":
+		return
+	var e := _entry(lay_sel)
+	sel_frame.global_position = _rect_of(_ctl(lay_sel)).grow(8).position
+	sel_frame.size = _rect_of(_ctl(lay_sel)).grow(8).size
+	lay_info.text = "%s: ukuran %d%%, tembus %d%%" % [CTL_NAME[lay_sel], roundi(float(e[2]) * 100.0), roundi(float(e[3]) * 100.0)]
+
+
+func _lay_adjust(idx: int, d: float) -> void:
+	if lay_sel == "":
+		return
+	var e := _entry(lay_sel)
+	e[idx] = float(e[idx]) + d
+	_set_entry(lay_sel, e)
+	save.write_file()
+
+
+func _lay_reset() -> void:
+	save.layout.clear()
+	var vp := _vp()
+	for k in CTL_KEYS:
+		var c := _default_center(k)
+		_place(k, [c.x / vp.x, c.y / vp.y, 1.0, 1.0])
+	_show_all()
+	_lay_refresh()
+	save.write_file()
+
+
+func _lay_pick(pos: Vector2) -> String:
+	for i in range(CTL_KEYS.size() - 1, -1, -1):
+		var k: String = CTL_KEYS[i]
+		if _rect_of(_ctl(k)).grow(10).has_point(pos):
+			return k
+	return ""
+
+
+func _pinch_dist() -> float:
+	var p: Array = lay_touch.values()
+	return (p[0] - p[1]).length() if p.size() >= 2 else 0.0
+
+
+func _input(e: InputEvent) -> void:
+	if current != "layout":
+		return
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			lay_touch[e.index] = e.position
+			if lay_touch.size() == 1:
+				var k := _lay_pick(e.position)
+				lay_drag = k != ""
+				if lay_drag:
+					lay_sel = k
+					lay_grab = _rect_of(_ctl(k)).get_center() - e.position
+					_lay_refresh()
+			elif lay_touch.size() == 2 and lay_sel != "":
+				lay_drag = false
+				lay_pinch = _pinch_dist()
+				lay_pinch_scale = float(_entry(lay_sel)[2])
+		else:
+			lay_touch.erase(e.index)
+			lay_drag = false
+			save.write_file()
+	elif e is InputEventScreenDrag:
+		lay_touch[e.index] = e.position
+		if lay_sel == "":
+			return
+		var en := _entry(lay_sel)
+		if lay_touch.size() >= 2 and lay_pinch > 1.0:
+			en[2] = lay_pinch_scale * _pinch_dist() / lay_pinch
+			_set_entry(lay_sel, en)
+		elif lay_drag and lay_touch.size() == 1:
+			var c: Vector2 = e.position + lay_grab
+			var vp := _vp()
+			en[0] = c.x / vp.x
+			en[1] = c.y / vp.y
+			_set_entry(lay_sel, en)
 
 
 func _dot(page: Control, size: float, color: Color) -> Panel:
@@ -916,57 +1300,72 @@ func _draw_flip(c: Control) -> void:
 		var tip: Vector2 = mid + out * r
 		c.draw_colored_polygon(PackedVector2Array([tip + go * 0.24 * u, tip + out * 0.15 * u, tip - out * 0.15 * u]), Color.WHITE)
 
-func set_flip(shown: bool, safe: bool) -> void:
+func set_flip(shown: bool, active: bool, safe: bool) -> void:
+	if layout_mode:
+		return
 	btn_flip.visible = shown
-	btn_flip.modulate = Color.WHITE if safe else Color(0.55, 0.55, 0.6, 0.8)
+	var op := _op("salto")
+	if not active:    # di tanah: tetap kelihatan, hanya lebih pudar
+		btn_flip.modulate = Color(1, 1, 1, 0.35 * op)
+	elif safe:
+		btn_flip.modulate = Color(1, 1, 1, op)
+	else:
+		btn_flip.modulate = Color(0.55, 0.55, 0.6, 0.8 * op)
 
 
 func set_brake(shown: bool, frac: float, active: bool, usable: bool) -> void:
+	if layout_mode:
+		return
 	btn_brake.visible = shown
 	brake_bar.visible = shown
 	brake_bar.value = frac
-	btn_brake.modulate = Color.WHITE if usable and frac > 0.02 else Color(0.55, 0.55, 0.6, 0.8)
+	var op := _op("rem")
+	btn_brake.modulate = Color(1, 1, 1, op) if usable and frac > 0.02 else Color(0.55, 0.55, 0.6, 0.8 * op)
 	btn_brake.pivot_offset = Vector2(98, 90)
-	btn_brake.scale = Vector2(0.92, 0.92) if active else Vector2.ONE
+	btn_brake.scale = Vector2.ONE * _scale_of("rem") * (0.92 if active else 1.0)
 
 
 func brake_hit(pos: Vector2) -> bool:
-	return btn_brake.visible and btn_brake.get_global_rect().grow(30).has_point(pos)
+	return btn_brake.visible and _rect_of(btn_brake).grow(30).has_point(pos)
 
 
 func set_dodge(shown: bool) -> void:
+	if layout_mode:
+		return
 	if shown and not btn_dodge.visible:    # muncul membesar supaya kelihatan
 		btn_dodge.pivot_offset = Vector2(90, 90)
-		btn_dodge.scale = Vector2(0.6, 0.6)
-		create_tween().tween_property(btn_dodge, "scale", Vector2.ONE, 0.12)
+		btn_dodge.scale = Vector2.ONE * 0.6 * _scale_of("elak")
+		create_tween().tween_property(btn_dodge, "scale", Vector2.ONE * _scale_of("elak"), 0.12)
 	btn_dodge.visible = shown
 
 
 func dodge_hit(pos: Vector2) -> bool:
-	return btn_dodge.visible and btn_dodge.get_global_rect().grow(30).has_point(pos)
+	return btn_dodge.visible and _rect_of(btn_dodge).grow(30).has_point(pos)
 
 
 func flip_hit(pos: Vector2) -> bool:
-	return btn_flip.visible and btn_flip.get_global_rect().grow(24).has_point(pos)
+	return btn_flip.visible and _rect_of(btn_flip).grow(24).has_point(pos)
 
 
 func set_arrows(shown: bool, pressed: int) -> void:
+	if layout_mode:
+		return
 	arrow_gap.visible = shown
 	for i in 2:
 		arrows[i].visible = shown
-		arrows[i].modulate.a = 1.0 if pressed == i * 2 - 1 else 0.7
+		arrows[i].modulate.a = (1.0 if pressed == i * 2 - 1 else 0.7) * _op("kiri" if i == 0 else "kanan")
 
 
 ## -1 = panah kiri, 1 = panah kanan, 0 = bukan tombol panah.
 func arrow_hit(pos: Vector2) -> int:
 	for i in arrows.size():
-		if arrows[i].visible and arrows[i].get_global_rect().grow(36).has_point(pos):
+		if arrows[i].visible and _rect_of(arrows[i]).grow(36).has_point(pos):
 			return i * 2 - 1
 	return 0
 
 
 func weapon_hit(pos: Vector2) -> bool:
-	return weapon.visible and weapon.get_global_rect().grow(20).has_point(pos)
+	return weapon.visible and _rect_of(weapon).grow(20).has_point(pos)
 
 
 ## Efek turbo: garis angin melesat dari tengah ke pinggir layar.

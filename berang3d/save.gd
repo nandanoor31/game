@@ -77,7 +77,8 @@ var kind := 0          # mode balapan
 var flood_best := 0
 var times := {}        # rekor waktu per arena (mode Lomba Waktu)
 var daily := ""        # tanggal bonus tantangan harian terakhir diambil
-var boss_wins := 0    # rekor meter di mode Dikejar Ombak
+var boss_wins := 0
+var layout := {}       # tata letak tombol: kode -> [x, y, ukuran, opasitas]    # rekor meter di mode Dikejar Ombak
 var bots := 3          # lawan komputer saat main sendiri
 
 
@@ -119,6 +120,7 @@ func load_file() -> void:
 	times = d.get("times", {})
 	daily = str(d.get("daily", ""))
 	boss_wins = int(d.get("boss_wins", 0))
+	layout = d.get("layout", {})
 	track = clampi(int(d.get("track", 0)), 0, 2)
 	flood_best = int(d.get("flood_best", 0))
 
@@ -129,7 +131,7 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best, "times": times, "daily": daily, "boss_wins": boss_wins}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best, "times": times, "daily": daily, "boss_wins": boss_wins, "layout": layout}))
 
 
 ## Tantangan harian: [arena, jalur, tingkat musuh], sama untuk semua pemain di hari yang sama.

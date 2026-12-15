@@ -1071,7 +1071,7 @@ func _texts() -> void:
 	# oranye = masih sempat berputar, abu-abu = terlalu mepet (bakal gedubrak)
 	var up: bool = race.phase == Race.Phase.RIDE and me.air and me.falling <= 0.0 and me.flip < 0.0
 	var left_air: float = (me.vy + sqrt(maxf(0.0, me.vy * me.vy + 2.0 * Race.GRAV * me.h))) / Race.GRAV
-	ui.set_flip(playing and up, left_air > Race.FLIP_TIME / me.flip_rate)
+	ui.set_flip(playing and race.phase == Race.Phase.RIDE and me.finish <= 0.0, up, left_air > Race.FLIP_TIME / me.flip_rate)
 	ui.set_arrows(arrows, int(signf(me.push)))
 	ui.set_weapon(me.item if race.phase == Race.Phase.RIDE else 0, me.ink)
 	ui.set_blocked(race.weapon_block(race.local))
