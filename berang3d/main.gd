@@ -42,6 +42,8 @@ const BOARDS := {"papan_semangka": Color(0.25, 0.80, 0.35), "papan_api": Color(1
 const TRAILS := {"jejak_hati": Color(1.0, 0.35, 0.60, 0.7), "jejak_api": Color(1.0, 0.50, 0.10, 0.7), "jejak_bintang": Color(1.0, 0.85, 0.20, 0.7), "jejak_neon": Color(0.30, 1.0, 0.45, 0.7)}
 const PITCHES := {"nada_ceria": 1.3, "nada_dalam": 0.75, "nada_kilat": 1.6}
 const PETUALANGAN := 4      # pilihan mode di menu; aturannya memakai mode balapan biasa
+const ENDLESS := 9          # pilihan mode "Tanpa Henti"
+var carry := {}             # yang dibawa dari zona ke zona (mode Tanpa Henti)
 var sky_ref: ProceduralSkyMaterial
 var env_ref: Environment
 var sun_ref: DirectionalLight3D
@@ -185,13 +187,15 @@ func _start() -> void:
 		return
 	if mode == "":
 		layout = randi()
+	carry = {}
 	_new_race(false)
 	sounds["kena"].pitch_scale = PITCHES.get(str(data.look.get("nada", "")), 1.0)
 	double_coins = false
 	if mode == "":
 		if data.owned.has("salto_kilat"):
 			race.player.flip_rate = 1.35
-		_use_stock()
+		if data.kind != ENDLESS:
+			_use_stock()
 	playing = true
 	ui.show_page("hud")
 	await get_tree().process_frame    # gambar pertama lintasan baru
@@ -366,11 +370,33 @@ func _finish() -> void:
 			earned += earned / 4
 		if double_coins:
 			earned *= 2
-		data.flood_best = maxi(data.flood_best, meters)
+		if race.kind == Race.Mode.OMBAK:
+			data.flood_best = maxi(data.flood_best, meters)
 	var o_title := ""
 	var o_detail := ""
 	if mode == "":
 		match data.kind:
+			9:
+				var sc: int = race.score()
+				var far := int(race.carry_d + me.d)
+				var old_best: int = data.endless_best
+				earned = sc / 50 + me.drops
+				if data.owned.has("dompet"):
+					earned += earned / 4
+				data.endless_top.append(sc)
+				data.endless_top.sort()
+				data.endless_top.reverse()
+				data.endless_top.resize(mini(5, data.endless_top.size()))
+				data.endless_zone = maxi(data.endless_zone, Race.zone)
+				var spot: int = data.endless_top.find(sc) + 1
+				if sc > old_best:
+					data.endless_best = sc
+					o_title = "Rekor baru!"
+				else:
+					o_title = "Semangat habis!"
+				o_detail = "Skor %d  |  zona %d  |  %d meter\n%d tetesan  |  %d salto\nRekor %d" % [sc, Race.zone, far, me.drops, me.flips, data.endless_best]
+				if spot > 0 and sc <= old_best:
+					o_detail += "  |  masuk 5 besar (urutan %d)" % spot
 			5:
 				var today := Time.get_date_string_from_system()
 				var good: bool = done and place <= 2
@@ -558,6 +584,7 @@ func _new_race(preview := true) -> void:
 	var map: int = map_id if mode == "tamu" else data.map
 	var track: int = track_id if mode == "tamu" else data.track
 	Race.layout = layout
+	Race.zone = int(carry.get("zone", 1)) if (mode == "" and data.kind == ENDLESS and not preview) else 1
 	var kind: int = kind_id if mode == "tamu" else _plain_kind()
 	var level: int = data.level
 	var wanted: int = data.bots
@@ -573,6 +600,10 @@ func _new_race(preview := true) -> void:
 	elif mode == "" and data.kind in [6, 8]:    # sendirian / lawan boss
 		wanted = 0 if data.kind == 6 else 1
 		level = 2 if data.kind == 8 else level
+	elif mode == "" and data.kind == ENDLESS:    # jalan tanpa akhir: sendirian, pemandangan berganti tiap zona
+		wanted = 0
+		if Race.zone > 1:
+			map = (map + Race.zone - 1) % 5
 	if mode == "" and data.kind == PETUALANGAN:    # arena dan aturan ditentukan babaknya
 		var st := Maps.stage(data.stage)
 		map = st["map"]
@@ -592,6 +623,8 @@ func _new_race(preview := true) -> void:
 	race.level = level
 	if mode == "" and data.kind == 8 and not preview:
 		race.boss = 1
+	if mode == "" and data.kind == ENDLESS and not preview and not carry.is_empty():
+		_apply_carry()
 	if preview:    # layar menu: tidak perlu benda permainan sepanjang lintasan
 		for list in [race.drop_list, race.boxes, race.boosts, race.ramps, race.rocks]:
 			list.clear()
@@ -717,7 +750,48 @@ func _new_race(preview := true) -> void:
 
 
 func _plain_kind() -> int:
+	if data.kind == ENDLESS:
+		return Race.Mode.TANPA
 	return Race.Mode.KLASIK if data.kind >= PETUALANGAN else data.kind
+
+
+## Zona berikutnya: lintasan baru, laju dan semangat dibawa.
+func _apply_carry() -> void:
+	var me: RefCounted = race.player
+	race.energy = minf(Race.ENERGY_MAX, float(carry["energy"]) + Race.ENERGY_ZONE)
+	race.carry_d = float(carry["carry_d"])
+	me.drops = int(carry["drops"])
+	me.flips = int(carry["flips"])
+	race.seen_drops = me.drops
+	race.seen_flips = me.flips
+	me.brake_left = float(carry["brake"])
+	race.go()
+	me.speed = float(carry["speed"])
+	race.time = float(carry["time"])
+
+
+func _next_zone() -> void:
+	var me: RefCounted = race.player
+	carry = {"zone": Race.zone + 1, "energy": race.energy, "carry_d": race.carry_d + Race.LENGTH - 40.0,
+			"drops": me.drops, "flips": me.flips, "brake": me.brake_left, "speed": me.speed, "time": race.time}
+	loading = true
+	playing = false
+	ui.show_loading(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	layout = randi()
+	_new_race(false)
+	if data.owned.has("salto_kilat"):
+		race.player.flip_rate = 1.35
+	playing = true
+	ui.show_page("hud")
+	await get_tree().process_frame
+	loading = false
+	ui.show_loading(false)
+	ui.say("Zona %d!  Semangat +%d" % [Race.zone, int(Race.ENERGY_ZONE)])
+	_sfx("win")
+	if away:
+		_auto_pause()
 
 
 func _theme(map: int, track: int) -> void:
@@ -904,6 +978,9 @@ func _process(delta: float) -> void:
 			race.events.clear()
 	_sync(dt)
 	_peek_update(dt)
+	if playing and not ended and not loading and mode == "" and race.kind == Race.Mode.TANPA and race.zone_done and race.phase == Race.Phase.RIDE:
+		_next_zone()
+		return
 	if playing and not ended and (race.phase == Race.Phase.DONE or race.phase == Race.Phase.OVER):
 		if mode == "tuan":
 			net.send_state(race.pack())
@@ -1028,7 +1105,7 @@ func _react_one(who: int, e: String) -> void:
 		"keluar":
 			_sfx("fall")
 			_buzz(200)
-			ui.say("Kesapu ombak!" if race.kind == Race.Mode.OMBAK else "Tersingkir!")
+			ui.say("Semangat habis!" if race.kind == Race.Mode.TANPA else ("Kesapu ombak!" if race.kind == Race.Mode.OMBAK else "Tersingkir!"))
 		"mahkota":
 			_sfx("win")
 			ui.say("Mahkota di tanganmu!")
@@ -1053,7 +1130,7 @@ func _texts() -> void:
 		elif me.air and me.falling <= 0.0:
 			hint = "Tekan tombol salto!" if me.flip < 0.0 else ""
 		elif me.d < 120.0 and race.kind != Race.Mode.KLASIK:
-			hint = ["", "Rebut mahkotanya,\npegang selama mungkin!", "Jangan jadi yang\npaling belakang!", "Jangan sampai\nkekejar ombak!"][race.kind]
+			hint = ["", "Rebut mahkotanya,\npegang selama mungkin!", "Jangan jadi yang\npaling belakang!", "Jangan sampai\nkekejar ombak!", "Ambil tetesan dan salto\nsupaya semangat terisi!" if Race.zone == 1 else ""][race.kind]
 		elif me.d < 120.0:
 			hint = ("Tekan panah kiri-kanan,\n" if data.ctrl == 1 else "Geser jauh = belok tajam,\n") + "kejar panah kuning!"
 	var number := 0
@@ -1098,9 +1175,13 @@ func _texts() -> void:
 					var gap: float = race.wave_gap(race.local)
 					status = "Ombak %d m di belakang" % int(gap)
 					near = clampf(1.0 - gap / 40.0, 0.0, 1.0)
+			Race.Mode.TANPA:
+				rank = str(race.score())
+				status = "Zona %d" % Race.zone
 	ui.update_hud(me.drops, rank, hint)
 	ui.set_status(status, near)
 	ui.set_turbo(playing and race.phase == Race.Phase.RIDE and me.boost > 0.0)
+	ui.set_energy(playing and race.phase == Race.Phase.RIDE and race.kind == Race.Mode.TANPA and not me.out, race.energy / Race.ENERGY_MAX)
 
 
 ## Uji dua salinan game di satu komputer.

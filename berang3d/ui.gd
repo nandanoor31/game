@@ -19,7 +19,7 @@ const Save := preload("res://save.gd")
 const Race := preload("res://race.gd")
 const Maps := preload("res://maps.gd")
 const UPDATE_JSON := "https://github.com/nandanoor31/game/releases/download/berang3d/update.json"
-const BUILD := 14
+const BUILD := 15
 const NAVY := Color(0.06, 0.22, 0.38)
 const ORANGE := Color(1.0, 0.56, 0.08)
 const BLUE := Color(0.13, 0.55, 0.92)
@@ -78,6 +78,8 @@ var btn_flip: Button
 var btn_dodge: Button
 var btn_brake: Button
 var brake_bar: ProgressBar
+var energy_bar: ProgressBar
+var energy_col := Color.WHITE
 var stick_knob: Panel
 var settings_from := "menu"
 var steppers: Array = []
@@ -149,7 +151,8 @@ func _show_best() -> void:
 				Maps.LIST[st["map"]]["name"], Maps.TRACKS[st["map"]][st["track"]]]
 		return
 	menu_best.text = ["Rekor tetesan: %d" % save.best, "Pegang mahkota paling lama",
-			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best, "", "", "Lawan sendirian: pecahkan rekor waktumu", "Kumpulkan tetesan sebanyak mungkin", "Kalahkan raksasa penjaga lintasan"][save.kind]
+			"Paling belakang tersingkir", "Dikejar air bah, rekor %d m" % save.flood_best, "", "", "Lawan sendirian: pecahkan rekor waktumu", "Kumpulkan tetesan sebanyak mungkin", "Kalahkan raksasa penjaga lintasan",
+			"Jalan tanpa akhir, jaga semangatmu\nRekor skor: %d" % save.endless_best][save.kind]
 
 
 func show_page(name: String) -> void:
@@ -423,7 +426,7 @@ func _menu() -> void:
 
 
 ## Pilihan di menu utama: tiap jenis pilihan punya bentuknya sendiri, dan letaknya tidak pernah berpindah.
-const MODE_NAMES := ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan", "Harian", "Lomba Waktu", "Panen", "Boss"]
+const MODE_NAMES := ["Klasik", "Mahkota", "Gugur", "Ombak", "Petualangan", "Harian", "Lomba Waktu", "Panen", "Boss", "Tanpa Henti"]
 var opt_mode: Array = []
 var opt_arena: Array = []
 var opt_track: Array = []
@@ -531,7 +534,7 @@ func _paint_options() -> void:
 		return
 	var k: int = save.kind
 	var fixed: bool = k in [4, 5]
-	var solo: bool = fixed or k in [6, 8]
+	var solo: bool = fixed or k in [6, 8, 9]
 	_paint_chips(opt_mode, k)
 	_paint_chips(opt_arena, -1 if fixed else save.map, 0)
 	for i in opt_track.size():
@@ -720,7 +723,7 @@ func _settings() -> void:
 	var back := _button(card, "Sip, kembali", BLUE)
 	back.pressed.connect(func(): show_page(settings_from))
 	_space(v)
-	_text(v, "Versi 0.14.0", 24)
+	_text(v, "Versi 0.15.0", 24)
 
 
 ## Baris pilihan angka: tombol kurang, tulisan, tombol tambah.
@@ -847,6 +850,17 @@ func _hud() -> void:
 	brake_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brake_bar.visible = false
 	page.add_child(brake_bar)
+	energy_bar = ProgressBar.new()
+	energy_bar.max_value = 1.0
+	energy_bar.show_percentage = false
+	energy_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	energy_bar.offset_left = 40
+	energy_bar.offset_right = -130
+	energy_bar.offset_top = 214
+	energy_bar.offset_bottom = 240
+	energy_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	energy_bar.visible = false
+	page.add_child(energy_bar)
 	arrow_gap = Control.new()
 	arrow_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arrow_gap.custom_minimum_size.y = 210
@@ -1323,6 +1337,16 @@ func set_brake(shown: bool, frac: float, active: bool, usable: bool) -> void:
 	btn_brake.modulate = Color(1, 1, 1, op) if usable and frac > 0.02 else Color(0.55, 0.55, 0.6, 0.8 * op)
 	btn_brake.pivot_offset = Vector2(98, 90)
 	btn_brake.scale = Vector2.ONE * _scale_of("rem") * (0.92 if active else 1.0)
+
+
+## Bar semangat mode Tanpa Henti.
+func set_energy(shown: bool, frac: float) -> void:
+	energy_bar.visible = shown and not layout_mode
+	energy_bar.value = frac
+	var col := Color(0.30, 0.80, 0.35) if frac > 0.5 else (Color(1.0, 0.65, 0.15) if frac > 0.25 else Color(0.92, 0.25, 0.25))
+	if col != energy_col:
+		energy_col = col
+		energy_bar.add_theme_stylebox_override("fill", _box(col, 12))
 
 
 func brake_hit(pos: Vector2) -> bool:

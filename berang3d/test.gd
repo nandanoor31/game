@@ -518,4 +518,48 @@ func _init() -> void:
 	ud.brake(true)
 	ud.step(1.0 / 60.0)
 	check(not ud.racers[0].skid and ud.racers[0].speed > 39.0, "rem tidak bekerja di udara")
+	# --- mode Tanpa Henti
+	Race.zone = 1
+	var tp := Race.new(1, 3, 0, 0, Race.Mode.TANPA, 0)
+	check(tp.racers.size() == 1 and tp.boxes.is_empty(), "Tanpa Henti: sendirian dan tanpa kotak senjata")
+	tp.go()
+	tp.racers[0].x = 12.0
+	tp.racers[0].target = 12.0
+	tp.energy = 5.0
+	for n in 60 * 4:
+		tp.step(1.0 / 60.0)
+	check(tp.racers[0].out and tp.phase == Race.Phase.DONE, "Tanpa Henti: semangat habis, lari berhenti")
+	var tz := Race.new(1, 0, 0, 0, Race.Mode.TANPA, 0)
+	tz.go()
+	tz.racers[0].x = 12.0
+	tz.racers[0].target = 12.0
+	tz.racers[0].d = Race.LENGTH - 60.0
+	for n in 60:
+		tz.step(1.0 / 60.0)
+		if tz.zone_done:
+			break
+	check(tz.zone_done and tz.racers[0].finish == 0.0 and tz.phase == Race.Phase.RIDE, "Tanpa Henti: ujung zona tidak dianggap finis")
+	var te := Race.new(1, 0, 0, 0, Race.Mode.TANPA, 0)
+	te.go()
+	te.racers[0].x = 12.0
+	te.racers[0].target = 12.0
+	var e0: float = te.energy
+	te._lose(0, "fall")
+	check(absf(te.energy - (e0 - Race.ENERGY_FALL)) < 0.01, "Tanpa Henti: jatuh ke jurang memotong semangat")
+	te.energy = 50.0
+	te.racers[0].drops = 3
+	te.racers[0].flips = 1
+	te.step(1.0 / 60.0)
+	check(te.energy > 50.0 + 3.0 * Race.ENERGY_DROP + Race.ENERGY_FLIP - 1.0, "Tanpa Henti: tetesan dan salto mengisi semangat")
+	te.carry_d = 100.0
+	te.racers[0].d = 50.0
+	te.racers[0].drops = 2
+	te.racers[0].flips = 1
+	check(te.score() == 200, "Tanpa Henti: skor = jarak + tetesan + salto (%d)" % te.score())
+	Race.zone = 4
+	var t4 := Race.new(1, 0, 0, 0, Race.Mode.TANPA, 0)
+	var t1: int = t4.rocks.size()
+	Race.zone = 1
+	var t0 := Race.new(1, 0, 0, 0, Race.Mode.TANPA, 0)
+	check(t1 > t0.rocks.size(), "Tanpa Henti: zona jauh lebih banyak batu (%d lawan %d)" % [t1, t0.rocks.size()])
 	quit(1 if fails > 0 else 0)

@@ -75,6 +75,9 @@ var cam_follow := 3    # 1..5
 var level := 1         # tingkat musuh: 0 mudah, 1 sedang, 2 sulit
 var kind := 0          # mode balapan
 var flood_best := 0
+var endless_best := 0      # skor tertinggi mode Tanpa Henti
+var endless_top: Array = []   # lima skor terbaik
+var endless_zone := 0      # zona terjauh
 var times := {}        # rekor waktu per arena (mode Lomba Waktu)
 var daily := ""        # tanggal bonus tantangan harian terakhir diambil
 var boss_wins := 0
@@ -116,13 +119,18 @@ func load_file() -> void:
 	cam_follow = clampi(int(d.get("cam_follow", 3)), 1, 5)
 	level = clampi(int(d.get("level", 1)), 0, 2)
 	bots = clampi(int(d.get("bots", 3)), 0, 4)
-	kind = clampi(int(d.get("kind", 0)), 0, 8)
+	kind = clampi(int(d.get("kind", 0)), 0, 9)
 	times = d.get("times", {})
 	daily = str(d.get("daily", ""))
 	boss_wins = int(d.get("boss_wins", 0))
 	layout = d.get("layout", {})
 	track = clampi(int(d.get("track", 0)), 0, 2)
 	flood_best = int(d.get("flood_best", 0))
+	endless_best = int(d.get("endless_best", 0))
+	endless_zone = int(d.get("endless_zone", 0))
+	endless_top = []
+	for v in d.get("endless_top", []):
+		endless_top.append(int(v))
 
 
 func write_file() -> void:
@@ -131,7 +139,7 @@ func write_file() -> void:
 		f.store_string(JSON.stringify({"coins": coins, "best": best, "races": races,
 				"owned": owned, "sound": sound, "music": music, "vibrate": vibrate, "map": map,
 				"ctrl": ctrl, "sens": sens, "sens_btn": sens_btn, "cam_dist": cam_dist, "cam_follow": cam_follow, "bots": bots, "level": level,
-				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best, "times": times, "daily": daily, "boss_wins": boss_wins, "layout": layout}))
+				"stock": stock, "look": look, "assist": assist, "kind": kind, "track": track, "stage": stage, "flood_best": flood_best, "times": times, "daily": daily, "boss_wins": boss_wins, "layout": layout, "endless_best": endless_best, "endless_top": endless_top, "endless_zone": endless_zone}))
 
 
 ## Tantangan harian: [arena, jalur, tingkat musuh], sama untuk semua pemain di hari yang sama.

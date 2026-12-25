@@ -3,12 +3,12 @@ extends RefCounted
 ## d = jarak di lintasan, x = posisi samping, h = tinggi di atas salju.
 
 enum Phase { AIM, RIDE, DONE, OVER }
-enum Mode { KLASIK, MAHKOTA, GUGUR, OMBAK }
+enum Mode { KLASIK, MAHKOTA, GUGUR, OMBAK, TANPA }
 enum Item { NONE, RUDAL, BATU, PISANG, LUMPUR, BOM, PETIR, PERISAI, TURBO, TINTA, BEKU, TUKAR, RAKSASA }
 
 const NAMES := ["", "Rudal", "Batu", "Pisang", "Lumpur", "Bom Salju", "Petir", "Perisai", "Turbo", "Tinta", "Es Beku", "Tukar Tempat", "Jadi Raksasa"]
 const Maps := preload("res://maps.gd")
-const LENGTHS := [2600.0, 3600.0, 2600.0, 6000.0]   # panjang lintasan tiap mode
+const LENGTHS := [2600.0, 3600.0, 2600.0, 6000.0, 2600.0]   # panjang lintasan tiap mode
 const CROWN_TIME := 80.0    # lama rebutan mahkota
 const OUT_EVERY := 20.0     # sistem gugur: tiap sekian detik yang paling belakang tersingkir
 static var LENGTH := 2600.0
@@ -129,6 +129,22 @@ var boxes: Array = []       # [d, x, waktu muncul lagi]
 var incoming: Array = []    # serangan langsung yang tertunda: [korban, jenis, pemilik, sisa waktu]
 var boss := -1                 # nomor pembalap raksasa penjaga (mode Boss), -1 = tidak ada
 var boss_clock := 3.0
+# mode Tanpa Henti: zona disambung terus, "semangat" yang menentukan kapan berhenti
+const ENERGY_MAX := 100.0
+const ENERGY_DROP := 4.0      # tiap tetesan
+const ENERGY_FLIP := 14.0     # tiap salto sukses
+const ENERGY_FALL := 30.0     # jatuh ke jurang
+const ENERGY_HIT := 12.0      # menabrak batu
+const ENERGY_ZONE := 30.0     # masuk zona baru
+const DRAIN_BASE := 3.0       # berkurang tiap detik, makin cepat tiap zona
+const DRAIN_ZONE := 0.6
+const DRAIN_MAX := 8.0
+static var zone := 1
+var energy := ENERGY_MAX
+var carry_d := 0.0            # jarak dari zona-zona sebelumnya
+var zone_done := false
+var seen_drops := 0
+var seen_flips := 0
 var shots: Array = []       # [nomor, jenis, d, x, pemilik, sasaran, sisa umur]
 var traps: Array = []       # [nomor, jenis, d, x, pemilik]
 var events: Array = []      # [nomor pembalap, kejadian]
@@ -160,6 +176,8 @@ func _init(human_count := 1, bots := 3, mine := 0, map := 0, mode_kind := 0, tra
 				gaps.append(g + off)
 		off += 2600.0
 	GAPS = gaps
+	if kind == Mode.TANPA:
+		bots = 0
 	humans = human_count
 	local = mine
 	rng.seed = 99
@@ -368,6 +386,8 @@ func _build() -> void:
 					for i in 5:
 						var at_t := 0.25 + i * 0.3 * (size - 1)
 						drop_list.append([lip + 38.0 * at_t, x, RAMP_HS[size] + RAMP_UP[size] * at_t - 0.5 * GRAV * at_t * at_t, false])
+		if kind == Mode.TANPA and n % 6 == 3 and map.randf() < minf(0.85, 0.2 * zone):
+			rocks.append([d + 10.0, map.randf_range(-11.0, 11.0), 1.3])
 		d += 26.0
 		n += 1
 	# barisan kotak misteri
@@ -383,6 +403,8 @@ func _build() -> void:
 		at_d += 135.0
 	_clear_forks()
 	_space_boosts()
+	if kind == Mode.TANPA:    # tanpa senjata: tidak ada kotak misteri
+		boxes.clear()
 
 
 ## Panah turbo tidak boleh berurutan dekat; panah jurang diutamakan.
@@ -447,6 +469,12 @@ func _score(r: Racer) -> float:
 	if r.finish > 0.0:
 		return 100000.0 - r.finish
 	return r.d
+
+
+## Skor mode Tanpa Henti: jarak + tetesan + salto.
+func score() -> int:
+	var me := racers[0]
+	return int(carry_d + me.d) + me.drops * 5 + me.flips * 40
 
 
 func position_of(i: int) -> int:
@@ -820,7 +848,10 @@ func step(dt: float) -> void:
 		if r.stopped():
 			continue
 		_move(i, dt)
-		if r.d >= LENGTH and not r.stopped():
+		if kind == Mode.TANPA:
+			if r.d >= LENGTH - 40.0 and r.human and not r.stopped():
+				zone_done = true
+		elif r.d >= LENGTH and not r.stopped():
 			r.finish = time
 			if r.human:
 				events.append([i, "win"])
@@ -924,6 +955,17 @@ func _rules(dt: float) -> void:
 				racers[alive[0]].finish = time        # tinggal satu: dia pemenangnya
 				if racers[alive[0]].human:
 					events.append([alive[0], "win"])
+		Mode.TANPA:
+			var me := racers[0]
+			if not me.stopped():
+				energy += (me.drops - seen_drops) * ENERGY_DROP + (me.flips - seen_flips) * ENERGY_FLIP
+				seen_drops = me.drops
+				seen_flips = me.flips
+				var drain := 0.0 if me.falling > 0.0 else minf(DRAIN_MAX, DRAIN_BASE + DRAIN_ZONE * (zone - 1))
+				energy = minf(ENERGY_MAX, energy) - drain * dt
+				if energy <= 0.0:
+					energy = 0.0
+					_eliminate(0)
 		Mode.OMBAK:
 			var speed := minf(44.0, 18.0 + time * 0.12)
 			wave_d += speed * dt
@@ -1062,6 +1104,8 @@ func _move(i: int, dt: float) -> void:
 		return
 	slide(r, dt)
 	var cruise := 22.0 + 5.0 * r.bubble
+	if kind == Mode.TANPA:
+		cruise += minf(14.0, (zone - 1) * 2.5)    # makin jauh makin kencang
 	if not r.human:
 		# sedikit karet gelang supaya selalu ada lawan di dekat pemain
 		cruise = BOT_SPEED[level] + clampf((_leader() - r.d) * 0.12, BOT_SLOW[level], BOT_CHASE[level])
@@ -1253,6 +1297,8 @@ func _climb_out(r: Racer) -> void:
 func _lose(i: int, why: String) -> void:
 	var r := racers[i]
 	r.bumps += 1
+	if kind == Mode.TANPA and r.human:
+		energy = maxf(0.0, energy - (ENERGY_FALL if why == "fall" else ENERGY_HIT))
 	events.append([i, why])
 
 
